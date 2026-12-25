@@ -132,7 +132,7 @@ export function Header({
                 aria-label="Open profile"
                 className="hidden sm:flex rounded-full focus:outline-none hover:scale-105 transition-transform"
               >
-                <Avatar seed={userData.avatarSeed} size="sm" ring />
+                <Avatar src={userData.avatarUrl} seed={userData.avatarSeed} size="sm" ring />
               </button>
             )
           )}

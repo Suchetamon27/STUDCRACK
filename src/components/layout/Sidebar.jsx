@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  Home, Compass, BookOpen, Trophy, User, Plus, Wallet, Sparkles, Flame, Gem,
+  Home, Compass, BookOpen, Trophy, User, Plus, Wallet, Sparkles, Flame, Gem, LogOut,
 } from 'lucide-react';
 import { BrandLogo, Avatar } from '../ui/Primitives';
 
@@ -12,7 +12,7 @@ const NAV_ITEMS = [
   { id: 'profile', label: 'Profile', icon: User },
 ];
 
-export function Sidebar({ activeTab, onNavigate, userData, onOpenUpload, onOpenWallet, onOpenSpin }) {
+export function Sidebar({ activeTab, onNavigate, userData, onOpenUpload, onOpenWallet, onOpenSpin, onLogout }) {
   const balance = Math.floor(userData?.balance || 0);
   const streak = userData?.streak || 1;
 
@@ -108,19 +108,30 @@ export function Sidebar({ activeTab, onNavigate, userData, onOpenUpload, onOpenW
         </button>
 
         {userData && (
-          <button
-            type="button"
-            onClick={() => onNavigate('profile')}
-            className="w-full flex items-center gap-3 p-2.5 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors text-left"
-          >
-            <Avatar seed={userData.avatarSeed} size="sm" ring />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900 dark:text-white truncate leading-tight">
-                {userData.displayName}
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">@{userData.username}</p>
-            </div>
-          </button>
+          <div className="flex items-center gap-2 p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors">
+            <button
+              type="button"
+              onClick={() => onNavigate('profile')}
+              className="flex items-center gap-3 flex-1 min-w-0 text-left"
+            >
+              <Avatar src={userData.avatarUrl} seed={userData.avatarSeed} size="sm" ring />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-slate-900 dark:text-white truncate leading-tight">
+                  {userData.displayName}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">@{userData.username}</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Log out"
+              aria-label="Log out"
+              className="p-2 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors shrink-0"
+            >
+              <LogOut size={16} />
+            </button>
+          </div>
         )}
       </div>
     </aside>

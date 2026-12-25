@@ -120,7 +120,7 @@ export function DiscoverView({
                 className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-soft hover:shadow-elevated transition-all text-center cursor-pointer flex flex-col items-center"
               >
                 <div className="relative mb-2.5">
-                  <Avatar seed={s.avatarSeed || s.username} size="lg" ring />
+                  <Avatar src={s.avatarUrl} seed={s.avatarSeed || s.username} size="lg" ring />
                   <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-slate-900 dark:bg-indigo-600 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-slate-900">
                     #{idx + 1}
                   </span>

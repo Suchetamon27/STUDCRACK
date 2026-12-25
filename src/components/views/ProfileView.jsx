@@ -3,7 +3,7 @@ import {
   Sparkles, Share2, Edit3, Landmark, Plus, Target, BookOpen,
   DownloadCloud, Wallet, Users, Gift, MessageCircle, ChevronRight,
   Flame, Gem, LayoutGrid, FileText, FileCheck2, Crown, Settings,
-  PlayCircle, Cloud,
+  PlayCircle, Cloud, LogOut, Camera,
 } from 'lucide-react';
 import { Avatar, EmptyState } from '../ui/Primitives';
 import { MaterialCard } from '../cards/ContentCards';
@@ -21,6 +21,7 @@ export function ProfileView({
   onDeleteNote,
   onToggleSave,
   onToggleLike,
+  onLogout,
 }) {
   const myMaterials = useMemo(
     () => notes.filter((n) => n.authorId === userData.uid),
@@ -80,8 +81,17 @@ export function ProfileView({
         <div className="px-5 sm:px-8 pb-6">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-14 sm:-mt-16 relative z-10">
             <div className="flex flex-col sm:flex-row sm:items-end gap-4">
-              <div className="rounded-full p-1 bg-white dark:bg-slate-900 shadow-xl self-start">
-                <Avatar seed={userData.avatarSeed} size="2xl" />
+              <div className="relative rounded-full p-1 bg-white dark:bg-slate-900 shadow-xl self-start">
+                <Avatar src={userData.avatarUrl} seed={userData.avatarSeed} size="2xl" />
+                <button
+                  type="button"
+                  onClick={() => onModal('editProfile')}
+                  title="Change profile photo"
+                  aria-label="Change profile photo"
+                  className="absolute bottom-1.5 right-1.5 w-9 h-9 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shadow-lg ring-2 ring-white dark:ring-slate-900 transition-transform active:scale-90"
+                >
+                  <Camera size={16} />
+                </button>
               </div>
               <div className="pb-1">
                 <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-slate-900 dark:text-white tracking-tight">
@@ -106,6 +116,13 @@ export function ProfileView({
                 className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
               >
                 <Share2 size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              >
+                <LogOut size={14} /> Log Out
               </button>
             </div>
           </div>

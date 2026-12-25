@@ -7,7 +7,7 @@ import {
   Heart, Eye, BookOpen, ShieldCheck, QrCode, CreditCard, RotateCw, X,
   MessageCircle, ExternalLink, PlayCircle, Sparkles, Send, Trophy,
   CheckCheck, Sun, Moon, RefreshCw, Plus, FileText, FileCheck2, ListVideo,
-  Upload, Paperclip, Cloud, AlertCircle, Link2, Download,
+  Upload, Paperclip, Cloud, AlertCircle, Link2, Download, LogOut, Smartphone,
 } from 'lucide-react';
 import {
   EXAMS_LIST, COLLEGES_LIST, SUBJECTS_LIST, COVER_THEMES, TOP_UP_PACKS,
@@ -19,6 +19,7 @@ import {
 } from '../../services/firebase';
 import { getLocalFile } from '../../services/storage';
 import { Modal, Avatar, ProgressRing, EmptyState } from '../ui/Primitives';
+import { AvatarPicker } from '../ui/AvatarPicker';
 import { SpinWheel } from '../ui/SpinWheel';
 import { MaterialCard } from '../cards/ContentCards';
 
@@ -235,7 +236,14 @@ export function ModalSystem({
   setUpiPaymentDetail,
   isVerifyingUpi,
   setIsVerifyingUpi,
+  onLogout,
   onResetDemo,
+  upiSettings,
+  onSaveUpiSettings,
+  payoutRequests = [],
+  onCreatePayout,
+  onSettlePayout,
+  onRefundPayout,
 }) {
   const [notebookFilter, setNotebookFilter] = useState('All');
   const [plannerFilter, setPlannerFilter] = useState('All');
@@ -266,6 +274,11 @@ export function ModalSystem({
   const [firebaseJsonInput, setFirebaseJsonInput] = useState('');
   const [firebaseError, setFirebaseError] = useState('');
 
+  // Merchant UPI Config state
+  const [merchantUpiInput, setMerchantUpiInput] = useState(upiSettings?.merchantUpi || 'studcrack@upi');
+  const [merchantNameInput, setMerchantNameInput] = useState(upiSettings?.merchantName || 'Studcrack');
+  const [payoutApiInput, setPayoutApiInput] = useState(upiSettings?.payoutApiUrl || '');
+
   const close = () => closeAllModals();
 
   // Search results (real uploaded materials only)
@@ -289,45 +302,93 @@ export function ModalSystem({
     [notes, userData?.library]
   );
 
-  // --- WITHDRAWAL ---
-  const handleWithdrawSubmit = (e) => {
+  // --- REAL-LIFE UPI WITHDRAWAL ---
+  const handleWithdrawSubmit = async (e) => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
-    const upi = String(formData.get('upi') || '').trim();
+    const upi = String(formData.get('upi') || '').trim().toLowerCase();
     const amount = parseInt(formData.get('amount'), 10);
 
-    if (!upi || !upi.includes('@')) {
-      notify('Enter a valid UPI ID (e.g. name@upi)', 'error');
+    const vpaRegex = /^[a-z0-9._-]{2,256}@[a-z]{2,64}$/;
+    if (!vpaRegex.test(upi)) {
+      notify('Enter a valid UPI ID (e.g. name@okaxis, phone@ybl)', 'error');
       return;
     }
     if (!amount || amount < 500) {
-      notify('Minimum withdrawal is 500 EMD', 'error');
+      notify('Minimum withdrawal is 500 EMD (₹10.00)', 'error');
       return;
     }
-    if (userData.balance < amount) {
+    if ((userData.balance || 0) < amount) {
       notify('Insufficient Emerald balance', 'error');
       return;
     }
 
-    const newTxId = `tx_${Date.now()}`;
+    const inrAmount = Number((amount * 0.02).toFixed(2));
+    const newTxId = `wd_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    let apiStatus = 'Pending Review';
+    let note = 'Awaiting UPI settlement';
+
+    // If a real backend payout endpoint (e.g. RazorpayX / Cashfree / Cloud Function) is configured, call it!
+    if (upiSettings?.payoutApiUrl) {
+      try {
+        const res = await fetch(upiSettings.payoutApiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            txId: newTxId,
+            uid: user.uid,
+            username: userData.username,
+            upi,
+            amountEmd: amount,
+            amountInr: inrAmount,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && (data.status === 'paid' || data.status === 'processed' || data.utr)) {
+          apiStatus = 'Paid';
+          note = data.utr ? `UTR: ${data.utr}` : 'Disbursed via payout API';
+        } else if (res.ok) {
+          apiStatus = 'Processing';
+          note = data.message || 'Queued with payment gateway';
+        } else {
+          notify(data.error || 'Payout API rejected the request', 'error');
+          return;
+        }
+      } catch {
+        notify('Could not reach payout backend API. Request saved as Pending Review.', 'info');
+      }
+    }
+
     const newTx = {
       id: newTxId,
+      uid: user.uid,
+      username: userData.username,
+      displayName: userData.displayName || userData.username,
       amount,
+      inrAmount,
       upi,
       type: 'Withdrawal',
+      note,
       timestamp: Date.now(),
-      status: 'Pending',
+      status: apiStatus,
     };
 
-    updateProfile({
+    await updateProfile({
       balance: increment(-amount),
       transactions: [newTx, ...(userData.transactions || [])],
     });
 
-    notify(`Withdrawal of ${amount} EMD requested`);
+    // Record in shared payout requests queue for transparent tracking / settlement
+    await onCreatePayout?.(newTx);
+
+    notify(
+      apiStatus === 'Paid'
+        ? `₹${inrAmount.toFixed(2)} sent to ${upi}!`
+        : `Withdrawal request of ₹${inrAmount.toFixed(2)} submitted (${apiStatus}).`
+    );
     addNotification(
-      'Withdrawal Initiated',
-      `Redemption of ${amount} EMD (₹${(amount * 0.02).toFixed(2)}) to ${upi} is pending.`
+      apiStatus === 'Paid' ? 'UPI Payout Sent' : 'Withdrawal Request Submitted',
+      `${amount.toLocaleString()} EMD (₹${inrAmount.toFixed(2)}) → ${upi} (${apiStatus}).`
     );
     setWithdrawAmount('');
     setModals((p) => ({ ...p, withdraw: false, wallet: true }));
@@ -535,44 +596,82 @@ export function ModalSystem({
     setPurchaseItem(null);
   };
 
-  const handleUpiVerificationSubmit = (e) => {
+  const handleUpiVerificationSubmit = async (e) => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
     const utr = String(formData.get('utr') || '').trim();
     if (!/^\d{12}$/.test(utr)) {
-      notify('Enter a valid 12-digit UTR number', 'error');
+      notify('Enter a valid 12-digit UTR / UPI reference number', 'error');
       return;
     }
     setIsVerifyingUpi(true);
 
+    let verifiedLive = false;
+    if (upiSettings?.payoutApiUrl) {
+      try {
+        const res = await fetch(upiSettings.payoutApiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'verify_deposit',
+            uid: user.uid,
+            utr,
+            amountInr: upiPaymentDetail.amount,
+            type: upiPaymentDetail.type,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        verifiedLive = Boolean(res.ok && data.verified);
+      } catch {
+        verifiedLive = false;
+      }
+    }
+
     setTimeout(() => {
       setIsVerifyingUpi(false);
       if (upiPaymentDetail.type === 'content') {
-        updateProfile({
-          purchasedContent: [...(userData.purchasedContent || []), upiPaymentDetail.item.id],
-        });
-        notify('Payment recorded! Content unlocked.');
         const item = upiPaymentDetail.item;
+        updateProfile({
+          purchasedContent: [...(userData.purchasedContent || []), item.id],
+          transactions: [
+            {
+              id: `dep_${Date.now()}`,
+              type: 'Content Purchase',
+              amount: upiPaymentDetail.amount,
+              inrAmount: upiPaymentDetail.amount,
+              upi: `UTR ${utr}`,
+              status: verifiedLive ? 'Verified' : 'Recorded',
+              timestamp: Date.now(),
+            },
+            ...(userData.transactions || []),
+          ],
+        });
+        notify(verifiedLive ? 'Payment verified by server! Unlocked.' : `UTR ${utr} recorded. Content unlocked.`);
         setUpiPaymentDetail(null);
         setModals((p) => ({ ...p, upiPayment: false, viewNote: item }));
       } else {
         const newTx = {
           id: `tx_topup_${Date.now()}`,
           amount: upiPaymentDetail.emdReward,
+          inrAmount: upiPaymentDetail.amount,
           type: 'Top-up Credit',
           timestamp: Date.now(),
-          status: 'Completed',
+          status: verifiedLive ? 'Verified' : 'Pending Verification',
           upi: `UTR ${utr}`,
         };
         updateProfile({
           balance: increment(upiPaymentDetail.emdReward),
           transactions: [newTx, ...(userData.transactions || [])],
         });
-        notify(`Top-up recorded! +${upiPaymentDetail.emdReward.toLocaleString()} EMD`);
+        notify(
+          verifiedLive
+            ? `Payment verified! +${upiPaymentDetail.emdReward.toLocaleString()} EMD credited.`
+            : `UTR ${utr} submitted (+${upiPaymentDetail.emdReward.toLocaleString()} EMD logged).`
+        );
         setUpiPaymentDetail(null);
         setModals((p) => ({ ...p, upiPayment: false, wallet: true }));
       }
-    }, 1000);
+    }, 600);
   };
 
   // --- CLOUD CONFIG ---
@@ -802,7 +901,7 @@ export function ModalSystem({
 
             <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <Avatar seed={modals.viewNote.authorSeed || modals.viewNote.authorName} size="md" ring />
+                <Avatar src={modals.viewNote.authorAvatarUrl} seed={modals.viewNote.authorSeed || modals.viewNote.authorName} size="md" ring />
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                     {modals.viewNote.authorName}
@@ -1323,7 +1422,9 @@ export function ModalSystem({
             {userData.transactions && userData.transactions.length > 0 ? (
               <div className="space-y-2">
                 {userData.transactions.map((tx) => {
-                  const isCredit = tx.type === 'Top-up Credit';
+                  const isCredit = tx.type === 'Top-up Credit' || tx.type === 'Refund';
+                  const isPaid = tx.status === 'Completed' || tx.status === 'Paid' || tx.status === 'Verified';
+                  const isRejected = tx.status === 'Rejected';
                   return (
                     <div
                       key={tx.id}
@@ -1331,15 +1432,31 @@ export function ModalSystem({
                     >
                       <div className="min-w-0">
                         <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
-                          {isCredit ? 'UPI Top-Up' : `Withdrawal · ${tx.upi}`}
+                          {tx.type === 'Top-up Credit'
+                            ? `UPI Top-Up · ₹${tx.inrAmount || ''}`
+                            : tx.type === 'Refund'
+                            ? `Refund · ${tx.note || tx.upi}`
+                            : tx.type === 'Content Purchase'
+                            ? `Unlock · ₹${tx.inrAmount || tx.amount}`
+                            : `UPI Payout · ${tx.upi}`}
                         </p>
-                        <p className="text-[11px] text-slate-400 mt-0.5">{new Date(tx.timestamp).toLocaleString()}</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                          {new Date(tx.timestamp).toLocaleString()}{tx.note ? ` · ${tx.note}` : ''}
+                        </p>
                       </div>
                       <div className="text-right shrink-0">
                         <p className={`text-xs sm:text-sm font-bold tabular-nums ${isCredit ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}`}>
-                          {isCredit ? '+' : '-'}{tx.amount.toLocaleString()} EMD
+                          {tx.type === 'Content Purchase'
+                            ? `₹${tx.amount}`
+                            : `${isCredit ? '+' : '-'}${tx.amount.toLocaleString()} EMD`}
                         </p>
-                        <span className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md mt-0.5 ${tx.status === 'Completed' ? 'bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300'}`}>
+                        <span className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md mt-0.5 ${
+                          isPaid
+                            ? 'bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : isRejected
+                            ? 'bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            : 'bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}>
                           {tx.status}
                         </span>
                       </div>
@@ -1353,6 +1470,64 @@ export function ModalSystem({
               </p>
             )}
           </div>
+
+          {/* Payout Requests Queue (Honest manual/API settlement control) */}
+          {payoutRequests.length > 0 && (
+            <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">UPI Payout Queue</h4>
+                <span className="text-[10px] text-slate-400">{payoutRequests.filter((p) => p.status === 'Pending Review' || p.status === 'Processing').length} pending</span>
+              </div>
+              {payoutRequests.slice(0, 6).map((req) => {
+                const isPending = req.status === 'Pending Review' || req.status === 'Processing';
+                return (
+                  <div key={req.id} className="p-3 rounded-xl bg-white dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 dark:text-white truncate">
+                          @{req.username} → {req.upi}
+                        </p>
+                        <p className="text-[11px] text-slate-500 tabular-nums">
+                          {req.amount.toLocaleString()} EMD · ₹{Number(req.inrAmount || req.amount * 0.02).toFixed(2)} INR
+                        </p>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${
+                        req.status === 'Paid'
+                          ? 'bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : req.status === 'Rejected'
+                          ? 'bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          : 'bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      }`}>
+                        {req.status}
+                      </span>
+                    </div>
+                    {isPending && (onSettlePayout || onRefundPayout) && (
+                      <div className="flex items-center gap-2 pt-1">
+                        {onSettlePayout && (
+                          <button
+                            type="button"
+                            onClick={() => onSettlePayout(req)}
+                            className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                          >
+                            Mark Paid (Enter UTR)
+                          </button>
+                        )}
+                        {onRefundPayout && (
+                          <button
+                            type="button"
+                            onClick={() => onRefundPayout(req)}
+                            className="flex-1 py-1.5 rounded-lg border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 text-[11px] font-semibold"
+                          >
+                            Reject & Refund
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </Modal>
 
@@ -1387,8 +1562,16 @@ export function ModalSystem({
               <span className="font-semibold text-emerald-600 tabular-nums">≈ ₹{(Number(withdrawAmount) * 0.02).toFixed(2)} INR</span>
             )}
           </div>
+          <div className="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-500/10 border border-amber-200/70 dark:border-amber-500/20 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed flex items-start gap-2">
+            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+            <span>
+              {upiSettings?.payoutApiUrl
+                ? 'Connected to your Payout Backend API for live bank disbursement.'
+                : 'No bank payout API connected yet — requests are locked safely in Pending Review until settled via UPI (or connect RazorpayX / Cashfree API in Settings).'}
+            </span>
+          </div>
           <button type="submit" className="w-full py-3.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-sm font-semibold">
-            Submit Request
+            Submit Withdrawal Request
           </button>
         </form>
       </Modal>
@@ -1724,12 +1907,63 @@ export function ModalSystem({
             </button>
           </div>
 
+          {/* Merchant UPI & Real Payout Backend Settings */}
+          <div className="p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 space-y-3 bg-slate-50/60 dark:bg-slate-800/30">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Merchant UPI & Payout API
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                value={merchantUpiInput}
+                onChange={(e) => setMerchantUpiInput(e.target.value)}
+                placeholder="yourmerchant@okicici"
+                className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none"
+              />
+              <input
+                value={merchantNameInput}
+                onChange={(e) => setMerchantNameInput(e.target.value)}
+                placeholder="Merchant Name"
+                className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none"
+              />
+            </div>
+            <input
+              value={payoutApiInput}
+              onChange={(e) => setPayoutApiInput(e.target.value)}
+              placeholder="Optional Payout Webhook URL (RazorpayX / Cloud Function)"
+              className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                onSaveUpiSettings?.({
+                  merchantUpi: merchantUpiInput.trim() || 'studcrack@upi',
+                  merchantName: merchantNameInput.trim() || 'Studcrack',
+                  payoutApiUrl: payoutApiInput.trim(),
+                });
+              }}
+              className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+            >
+              Save UPI Settings
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              onLogout?.();
+            }}
+            className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center justify-center gap-2"
+          >
+            <LogOut size={15} /> Log Out Account
+          </button>
+
           <button
             type="button"
             onClick={onResetDemo}
-            className="w-full py-3 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 text-xs font-semibold flex items-center justify-center gap-2"
+            className="w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center justify-center gap-2"
           >
-            <RefreshCw size={14} /> Reset Local Profile & Storage
+            <RefreshCw size={14} /> Clear Browser Cache
           </button>
         </div>
       </Modal>
@@ -1757,14 +1991,17 @@ export function ModalSystem({
       </Modal>
 
       {/* EDIT PROFILE */}
-      <Modal open={modals.editProfile} onClose={close} title="Edit Profile" maxWidth="max-w-lg">
+      <Modal open={modals.editProfile} onClose={close} title="Edit Profile" subtitle="Update your photo (Camera / Photos), name & theme" maxWidth="max-w-lg">
         <div className="space-y-5">
-          <div className="flex flex-col items-center gap-3">
-            <Avatar seed={userData.avatarSeed} size="xl" ring />
-            <button type="button" onClick={() => updateProfile({ avatarSeed: Math.random().toString(36).substring(2, 9) })} className="px-4 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center gap-1.5">
-              <Sparkles size={14} /> Shuffle Avatar
-            </button>
-          </div>
+          <AvatarPicker
+            avatarUrl={userData.avatarUrl}
+            avatarSeed={userData.avatarSeed}
+            onChangePhoto={(dataUrl) => {
+              updateProfile({ avatarUrl: dataUrl || '' });
+              notify(dataUrl ? 'Profile photo updated!' : 'Profile photo removed', dataUrl ? 'success' : 'info');
+            }}
+            onShuffleSeed={() => updateProfile({ avatarSeed: Math.random().toString(36).substring(2, 9) })}
+          />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-500">Display Name</label>
@@ -1949,32 +2186,72 @@ export function ModalSystem({
         )}
       </Modal>
 
-      {/* UPI QR */}
+      {/* UPI QR & DEEP LINK */}
       <Modal
         open={Boolean(modals.upiPayment && upiPaymentDetail)}
         onClose={() => setModals((p) => ({ ...p, upiPayment: false }))}
         title="UPI Checkout"
+        subtitle="Scan QR or open GPay / PhonePe / Paytm directly"
         maxWidth="max-w-md"
       >
-        {upiPaymentDetail && (
-          <div className="space-y-4 text-center">
-            <p className="font-display font-extrabold text-3xl">₹{upiPaymentDetail.amount}.00</p>
-            <div className="w-44 h-44 mx-auto p-2 rounded-2xl bg-white border">
-              <img
-                src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(`upi://pay?pa=studcrack@upi&pn=Studcrack&am=${upiPaymentDetail.amount}.00&cu=INR`)}`}
-                alt="UPI QR"
-                className="w-full h-full object-contain"
-              />
+        {upiPaymentDetail && (() => {
+          const pa = upiSettings?.merchantUpi || 'studcrack@upi';
+          const pn = upiSettings?.merchantName || 'Studcrack';
+          const am = Number(upiPaymentDetail.amount).toFixed(2);
+          const tn = upiPaymentDetail.type === 'topup' ? 'Studcrack_EMD_Topup' : 'Studcrack_Unlock';
+          const upiDeepLink = `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}&am=${am}&cu=INR&tn=${encodeURIComponent(tn)}`;
+          return (
+            <div className="space-y-4 text-center">
+              <div>
+                <p className="font-display font-extrabold text-3xl tabular-nums">₹{am}</p>
+                <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                  {upiPaymentDetail.type === 'topup'
+                    ? `Credits +${upiPaymentDetail.emdReward.toLocaleString()} EMD`
+                    : `Unlocks: ${upiPaymentDetail.item.title}`}
+                </p>
+              </div>
+              <div className="w-44 h-44 mx-auto p-2 rounded-2xl bg-white border border-slate-200 shadow-inner">
+                <img
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(upiDeepLink)}`}
+                  alt="UPI QR"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <div className="flex items-center justify-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => onCopy(pa)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-medium"
+                >
+                  {pa} <Copy size={12} />
+                </button>
+                <a
+                  href={upiDeepLink}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                >
+                  <Smartphone size={13} /> Open UPI App
+                </a>
+              </div>
+              <form onSubmit={handleUpiVerificationSubmit} className="space-y-3 text-left pt-2 border-t border-slate-100 dark:border-slate-800">
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block">
+                  Enter 12-Digit UTR / UPI Ref No. after paying
+                </label>
+                <input
+                  name="utr"
+                  required
+                  pattern="\d{12}"
+                  title="UTR must be exactly 12 numeric digits"
+                  placeholder="12-digit UTR number"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-sm text-center tracking-widest outline-none"
+                />
+                <button type="submit" disabled={isVerifyingUpi} className="w-full py-3 rounded-xl bg-indigo-600 text-white text-xs font-bold flex items-center justify-center gap-2">
+                  {isVerifyingUpi ? <RotateCw size={14} className="animate-spin" /> : <ShieldCheck size={15} />}
+                  {isVerifyingUpi ? 'Checking…' : 'Submit UTR & Confirm'}
+                </button>
+              </form>
             </div>
-            <form onSubmit={handleUpiVerificationSubmit} className="space-y-3 text-left">
-              <input name="utr" required pattern="\d{12}" placeholder="12-digit UTR number" className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-sm text-center tracking-widest outline-none" />
-              <button type="submit" disabled={isVerifyingUpi} className="w-full py-3 rounded-xl bg-indigo-600 text-white text-xs font-bold flex items-center justify-center gap-2">
-                {isVerifyingUpi ? <RotateCw size={14} className="animate-spin" /> : <ShieldCheck size={15} />}
-                {isVerifyingUpi ? 'Confirming…' : 'Confirm Payment'}
-              </button>
-            </form>
-          </div>
-        )}
+          );
+        })()}
       </Modal>
     </>
   );

@@ -1,14 +1,25 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  collection, doc, setDoc, addDoc, deleteDoc, onSnapshot, updateDoc, increment,
+  collection, doc, setDoc, addDoc, deleteDoc, getDoc, onSnapshot, updateDoc, increment,
 } from 'firebase/firestore';
 import {
-  signInAnonymously, signInWithCustomToken, onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut,
+  GoogleAuthProvider,
+  signInWithPopup,
+  onAuthStateChanged,
 } from 'firebase/auth';
 import {
   ref as storageRef, uploadBytes, getDownloadURL,
 } from 'firebase/storage';
 import { auth, db, storage, initialFallback, appId } from './services/firebase';
+import {
+  registerLocalAccount,
+  loginLocalAccount,
+  getActiveLocalSession,
+  clearActiveLocalSession,
+} from './services/authService';
 import {
   saveLocalFile, deleteLocalFile, broadcastSync, subscribeSync,
 } from './services/storage';
@@ -24,7 +35,7 @@ import { StudyHubView } from './components/views/StudyHubView';
 import { RankingView } from './components/views/RankingView';
 import { ProfileView } from './components/views/ProfileView';
 import { ModalSystem } from './components/modals/ModalSystem';
-import { OnboardingModal } from './components/modals/OnboardingModal';
+import { AuthModal } from './components/modals/AuthModal';
 
 const EMPTY_MODALS = {
   upload: false,
@@ -54,6 +65,14 @@ const STORAGE_KEYS = {
   profiles: 'studcrack_public_profiles',
   notes: 'studcrack_public_notes',
   quizzes: 'studcrack_public_quizzes',
+  payouts: 'studcrack_payout_requests',
+  upiSettings: 'studcrack_upi_settings',
+};
+
+const DEFAULT_UPI_SETTINGS = {
+  merchantUpi: 'studcrack@upi',
+  merchantName: 'Studcrack',
+  payoutApiUrl: '',
 };
 
 class ErrorBoundary extends React.Component {
@@ -105,22 +124,24 @@ export default function App() {
   );
 }
 
-function createCleanUser(uid) {
+function createCleanUser(uid, overrides = {}) {
   return {
     uid,
-    onboardingComplete: false,
-    username: `user_${uid.slice(-5)}`,
-    displayName: '',
+    email: overrides.email || '',
+    onboardingComplete: Boolean(overrides.displayName),
+    username: overrides.username || `user_${uid.slice(-5)}`,
+    displayName: overrides.displayName || '',
+    avatarUrl: overrides.avatarUrl || '',
+    avatarSeed: overrides.avatarSeed || uid,
     balance: 0,
     referrals: 0,
     streak: 1,
     lastActive: Date.now(),
-    exams: [],
-    colleges: [],
+    exams: overrides.exams || [],
+    colleges: overrides.colleges || [],
     followers: 0,
     following: 0,
     profileColor: 'from-indigo-600 via-blue-600 to-cyan-500',
-    avatarSeed: uid,
     isPremium: false,
     joinedAt: Date.now(),
     notebook: [],
@@ -141,6 +162,15 @@ function readLocalList(key) {
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
+  }
+}
+
+function readUpiSettings() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.upiSettings) || 'null');
+    return parsed ? { ...DEFAULT_UPI_SETTINGS, ...parsed } : { ...DEFAULT_UPI_SETTINGS };
+  } catch {
+    return { ...DEFAULT_UPI_SETTINGS };
   }
 }
 
@@ -167,12 +197,14 @@ function StudcrackApp() {
 
   // Core data & lifecycle
   const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
   const [userData, setUserData] = useState(null);
   const [notes, setNotes] = useState([]);
   const [quizzes, setQuizzes] = useState([]);
   const [allProfiles, setAllProfiles] = useState([]);
+  const [payoutRequests, setPayoutRequests] = useState([]);
+  const [upiSettings, setUpiSettings] = useState(readUpiSettings);
   const [isFallback, setIsFallback] = useState(initialFallback);
-  const [dataReady, setDataReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
   const [splashProgress, setSplashProgress] = useState(0);
 
@@ -217,7 +249,7 @@ function StudcrackApp() {
 
   useEffect(() => {
     if (!notification) return;
-    const t = setTimeout(() => setNotification(null), 3200);
+    const t = setTimeout(() => setNotification(null), 3400);
     return () => clearTimeout(t);
   }, [notification]);
 
@@ -233,67 +265,61 @@ function StudcrackApp() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Auth init
+  // Auth listener (restores existing session or shows Login/Sign Up modal)
   useEffect(() => {
     if (isFallback) {
-      let localUid = localStorage.getItem('studcrack_local_uid');
-      if (!localUid) {
-        localUid = `user_${Math.random().toString(36).substring(2, 10)}`;
-        localStorage.setItem('studcrack_local_uid', localUid);
+      const active = getActiveLocalSession();
+      if (active?.uid) {
+        setUser({ uid: active.uid, email: active.email });
+      } else {
+        setUser(null);
+        setUserData(null);
       }
-      setUser({ uid: localUid, isAnonymous: true });
+      setAuthReady(true);
       return;
     }
 
-    const initAuth = async () => {
-      try {
-        const token = typeof window !== 'undefined' ? window.__initial_auth_token : undefined;
-        if (token && auth) {
-          await signInWithCustomToken(auth, token);
-        } else if (auth) {
-          await signInAnonymously(auth);
-        } else {
-          throw new Error('Auth unavailable');
-        }
-      } catch (err) {
-        console.warn('Firebase Auth unavailable, switching to local sync mode:', err);
-        setIsFallback(true);
+    if (!auth) {
+      setIsFallback(true);
+      return;
+    }
+
+    return onAuthStateChanged(auth, (fbUser) => {
+      if (fbUser) {
+        setUser({ uid: fbUser.uid, email: fbUser.email || '', photoURL: fbUser.photoURL || '' });
+      } else {
+        setUser(null);
+        setUserData(null);
       }
-    };
-    initAuth();
-    if (auth) return onAuthStateChanged(auth, setUser);
+      setAuthReady(true);
+    });
   }, [isFallback]);
 
-  // Load local collections helper
+  // Local list refresher
   const refreshLocalState = useCallback((uid) => {
     setAllProfiles(readLocalList(STORAGE_KEYS.profiles));
     setNotes(readLocalList(STORAGE_KEYS.notes).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
     setQuizzes(readLocalList(STORAGE_KEYS.quizzes).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
+    setPayoutRequests(readLocalList(STORAGE_KEYS.payouts).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
     if (uid) {
       const u = JSON.parse(localStorage.getItem(`studcrack_user_${uid}`) || 'null');
       if (u) setUserData(u);
     }
   }, []);
 
-  // Realtime Data Sync (Firestore when configured, local + BroadcastChannel otherwise)
+  // Public + Private Data Sync
   useEffect(() => {
-    if (!user) return;
-
     if (isFallback) {
-      const localKey = `studcrack_user_${user.uid}`;
-      let localUser = JSON.parse(localStorage.getItem(localKey) || 'null');
-      if (!localUser) {
-        localUser = createCleanUser(user.uid);
-        localStorage.setItem(localKey, JSON.stringify(localUser));
+      refreshLocalState(user?.uid);
+      if (user?.uid) {
+        const key = `studcrack_user_${user.uid}`;
+        const existing = JSON.parse(localStorage.getItem(key) || 'null');
+        if (existing) setUserData(existing);
       }
-      setUserData(localUser);
-      refreshLocalState();
-      setDataReady(true);
-
-      const unsubBroadcast = subscribeSync(() => refreshLocalState(user.uid));
+      const unsubBroadcast = subscribeSync(() => refreshLocalState(user?.uid));
       const onStorage = (e) => {
-        if (Object.values(STORAGE_KEYS).includes(e.key) || e.key === localKey) {
-          refreshLocalState(user.uid);
+        if (Object.values(STORAGE_KEYS).includes(e.key) || (user?.uid && e.key === `studcrack_user_${user.uid}`)) {
+          refreshLocalState(user?.uid);
         }
       };
       window.addEventListener('storage', onStorage);
@@ -303,74 +329,77 @@ function StudcrackApp() {
       };
     }
 
+    if (!db) {
+      setIsFallback(true);
+      return;
+    }
+
+    const unsubs = [];
     try {
-      const userRef = doc(db, 'artifacts', appId, 'users', user.uid);
-      const unsubUser = onSnapshot(
-        userRef,
-        (snap) => {
-          if (snap.exists()) {
-            setUserData(snap.data());
-          } else {
-            setDoc(userRef, createCleanUser(user.uid));
-          }
-        },
-        () => setIsFallback(true)
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'artifacts', appId, 'public', 'data', 'profiles'),
+          (snap) => setAllProfiles(snap.docs.map((d) => d.data())),
+          () => setIsFallback(true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'artifacts', appId, 'public', 'data', 'notes'),
+          (snap) => setNotes(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))),
+          () => setIsFallback(true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'artifacts', appId, 'public', 'data', 'quizzes'),
+          (snap) => setQuizzes(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))),
+          () => {}
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'artifacts', appId, 'public', 'data', 'payouts'),
+          (snap) => setPayoutRequests(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))),
+          () => {}
+        )
       );
 
-      const unsubProfiles = onSnapshot(
-        collection(db, 'artifacts', appId, 'public', 'data', 'profiles'),
-        (snap) => setAllProfiles(snap.docs.map((d) => d.data())),
-        () => setIsFallback(true)
-      );
-
-      const unsubNotes = onSnapshot(
-        collection(db, 'artifacts', appId, 'public', 'data', 'notes'),
-        (snap) => {
-          setNotes(
-            snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-          );
-          setDataReady(true);
-        },
-        () => setIsFallback(true)
-      );
-
-      const unsubQuizzes = onSnapshot(
-        collection(db, 'artifacts', appId, 'public', 'data', 'quizzes'),
-        (snap) => {
-          setQuizzes(
-            snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-          );
-        },
-        () => {}
-      );
-
-      return () => {
-        unsubUser();
-        unsubProfiles();
-        unsubNotes();
-        unsubQuizzes();
-      };
+      if (user?.uid) {
+        const userRef = doc(db, 'artifacts', appId, 'users', user.uid);
+        unsubs.push(
+          onSnapshot(
+            userRef,
+            (snap) => {
+              if (snap.exists()) setUserData(snap.data());
+            },
+            () => {}
+          )
+        );
+      }
     } catch {
       setIsFallback(true);
     }
-  }, [user, isFallback, refreshLocalState]);
 
-  // Splash animation
+    return () => unsubs.forEach((fn) => fn?.());
+  }, [user?.uid, isFallback, refreshLocalState]);
+
+  // Fast splash screen
   useEffect(() => {
     const timer = setInterval(() => {
-      setSplashProgress((prev) => (prev >= 100 ? 100 : Math.min(100, prev + 12)));
-    }, 35);
+      setSplashProgress((prev) => (prev >= 100 ? 100 : Math.min(100, prev + 14)));
+    }, 32);
     return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
-    if (splashProgress >= 100 && dataReady) {
-      const hide = setTimeout(() => setShowSplash(false), 220);
+    if (splashProgress >= 100 && authReady) {
+      const hide = setTimeout(() => setShowSplash(false), 180);
       return () => clearTimeout(hide);
     }
-  }, [splashProgress, dataReady]);
+  }, [splashProgress, authReady]);
 
-  // Keep viewer modal synced with live likes/views updates
+  // Keep viewer modal synced with live likes/views
   useEffect(() => {
     if (!modals.viewNote?.id) return;
     const live = notes.find((n) => n.id === modals.viewNote.id);
@@ -379,17 +408,18 @@ function StudcrackApp() {
     }
   }, [notes, modals.viewNote?.id]);
 
-  // Sync public profile entry helper
+  // Public leaderboard profile sync
   const syncPublicProfile = useCallback(
     async (profileObj) => {
-      if (!profileObj?.uid || !profileObj?.onboardingComplete) return;
+      if (!profileObj?.uid || !profileObj?.displayName) return;
       const publicEntry = {
         uid: profileObj.uid,
         username: profileObj.username,
         displayName: profileObj.displayName,
+        avatarUrl: profileObj.avatarUrl || '',
+        avatarSeed: profileObj.avatarSeed,
         balance: profileObj.balance || 0,
         referrals: profileObj.referrals || 0,
-        avatarSeed: profileObj.avatarSeed,
         streak: profileObj.streak || 1,
         colleges: profileObj.colleges || [],
       };
@@ -403,22 +433,16 @@ function StudcrackApp() {
         setAllProfiles(list);
         broadcastSync('profiles');
       } else if (db) {
-        try {
-          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'profiles', profileObj.uid), publicEntry, {
-            merge: true,
-          });
-        } catch (err) {
-          console.error('Public profile sync error:', err);
-        }
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'profiles', profileObj.uid), publicEntry, { merge: true });
       }
     },
     [isFallback]
   );
 
-  // Update user profile (private + public leaderboard entry)
+  // Update profile (private + public leaderboard)
   const updateProfile = useCallback(
     async (fields) => {
-      if (!user) return;
+      if (!user?.uid) return;
       if (isFallback) {
         setUserData((prev) => {
           if (!prev) return prev;
@@ -436,22 +460,18 @@ function StudcrackApp() {
           return updated;
         });
       } else if (db) {
-        try {
-          await updateDoc(doc(db, 'artifacts', appId, 'users', user.uid), fields);
-          if (userData) {
-            const merged = { ...userData };
-            Object.keys(fields).forEach((k) => {
-              const v = fields[k];
-              merged[k] = v && typeof v === 'object' && v.operand !== undefined ? (merged[k] || 0) + v.operand : v;
-            });
-            syncPublicProfile(merged);
-          }
-        } catch (err) {
-          console.error('Firestore update error:', err);
+        await updateDoc(doc(db, 'artifacts', appId, 'users', user.uid), fields);
+        if (userData) {
+          const merged = { ...userData };
+          Object.keys(fields).forEach((k) => {
+            const v = fields[k];
+            merged[k] = v && typeof v === 'object' && v.operand !== undefined ? (merged[k] || 0) + v.operand : v;
+          });
+          syncPublicProfile(merged);
         }
       }
     },
-    [user, isFallback, userData, syncPublicProfile]
+    [user?.uid, isFallback, userData, syncPublicProfile]
   );
 
   const addNotification = useCallback(
@@ -463,7 +483,7 @@ function StudcrackApp() {
         read: false,
         timestamp: Date.now(),
       };
-      if (isFallback && user) {
+      if (isFallback && user?.uid) {
         setUserData((prev) => {
           if (!prev) return prev;
           const updated = { ...prev, notifications: [item, ...(prev.notifications || [])] };
@@ -474,24 +494,201 @@ function StudcrackApp() {
         updateProfile({ notifications: [item, ...(userData.notifications || [])] });
       }
     },
-    [isFallback, user, userData, updateProfile]
+    [isFallback, user?.uid, userData, updateProfile]
   );
 
-  // First-time real profile onboarding
-  const handleCompleteOnboarding = async (details) => {
-    await updateProfile({
-      ...details,
-      onboardingComplete: true,
-      joinedAt: Date.now(),
-      lastActive: Date.now(),
+  // --- AUTH HANDLERS (Login / Register / Google / Logout) ---
+  const handleLogin = async ({ email, password }) => {
+    if (isFallback) {
+      const session = await loginLocalAccount({ email, password });
+      const u = JSON.parse(localStorage.getItem(`studcrack_user_${session.uid}`) || 'null');
+      setUser(session);
+      setUserData(u);
+      notify(`Welcome back${u?.displayName ? `, ${u.displayName}` : ''}!`);
+      return;
+    }
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    notify(`Signed in as ${cred.user.email}`);
+  };
+
+  const handleRegister = async ({ email, password, displayName, username, colleges, exams, avatarUrl, avatarSeed }) => {
+    if (isFallback) {
+      const session = await registerLocalAccount({ email, password, username });
+      const newProfile = createCleanUser(session.uid, {
+        email: session.email,
+        displayName,
+        username,
+        colleges,
+        exams,
+        avatarUrl,
+        avatarSeed,
+      });
+      localStorage.setItem(`studcrack_user_${session.uid}`, JSON.stringify(newProfile));
+      setUser(session);
+      setUserData(newProfile);
+      await syncPublicProfile(newProfile);
+      notify(`Account created! Welcome, ${displayName}.`);
+      return;
+    }
+
+    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const newProfile = createCleanUser(cred.user.uid, {
+      email: cred.user.email,
+      displayName,
+      username,
+      colleges,
+      exams,
+      avatarUrl,
+      avatarSeed,
     });
-    notify(`Welcome, ${details.displayName}! Your profile is now live.`);
-    addNotification('Profile Created', `Welcome @${details.username}! Upload real notes, lectures, or PYQs to climb the leaderboard.`);
+    await setDoc(doc(db, 'artifacts', appId, 'users', cred.user.uid), newProfile);
+    await syncPublicProfile(newProfile);
+    setUserData(newProfile);
+    notify(`Account created! Welcome, ${displayName}.`);
+  };
+
+  const handleGoogleLogin = async () => {
+    if (isFallback || !auth) throw new Error('Connect Firebase Cloud to use Google Sign-In.');
+    const provider = new GoogleAuthProvider();
+    const cred = await signInWithPopup(auth, provider);
+    const userRef = doc(db, 'artifacts', appId, 'users', cred.user.uid);
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) {
+      const baseUsername = (cred.user.email?.split('@')[0] || 'scholar').toLowerCase().replace(/[^a-z0-9_]/g, '') + '_' + cred.user.uid.slice(-3);
+      const newProfile = createCleanUser(cred.user.uid, {
+        email: cred.user.email || '',
+        displayName: cred.user.displayName || 'Scholar',
+        username: baseUsername,
+        avatarUrl: cred.user.photoURL || '',
+        avatarSeed: cred.user.uid,
+      });
+      await setDoc(userRef, newProfile);
+      await syncPublicProfile(newProfile);
+      setUserData(newProfile);
+    }
+    notify(`Signed in as ${cred.user.displayName || cred.user.email}`);
+  };
+
+  const handleLogout = async () => {
+    closeAllModals();
+    if (isFallback) {
+      clearActiveLocalSession();
+      setUser(null);
+      setUserData(null);
+      setActiveTab('feed');
+      notify('Logged out successfully', 'info');
+      return;
+    }
+    await signOut(auth);
+    setUser(null);
+    setUserData(null);
+    setActiveTab('feed');
+    notify('Signed out successfully', 'info');
+  };
+
+  // --- MERCHANT UPI & PAYOUT REQUEST QUEUE ---
+  const handleSaveUpiSettings = (next) => {
+    const merged = { ...DEFAULT_UPI_SETTINGS, ...next };
+    setUpiSettings(merged);
+    localStorage.setItem(STORAGE_KEYS.upiSettings, JSON.stringify(merged));
+    notify('Merchant UPI settings saved');
+  };
+
+  const handleCreatePayout = async (payoutObj) => {
+    if (isFallback) {
+      const updated = [payoutObj, ...readLocalList(STORAGE_KEYS.payouts)];
+      localStorage.setItem(STORAGE_KEYS.payouts, JSON.stringify(updated));
+      setPayoutRequests(updated);
+      broadcastSync('payouts');
+    } else if (db) {
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'payouts', payoutObj.id), payoutObj);
+    }
+  };
+
+  const handleSettlePayout = async (req) => {
+    const utr = window.prompt(`Enter the real 12-digit UPI UTR after sending ₹${Number(req.inrAmount || req.amount * 0.02).toFixed(2)} to ${req.upi}:`);
+    if (!utr || !/^\d{12}$/.test(utr.trim())) {
+      if (utr !== null) notify('Cancelled: UTR must be exactly 12 digits', 'error');
+      return;
+    }
+    const cleanUtr = utr.trim();
+    const note = `Settled UTR: ${cleanUtr}`;
+
+    if (isFallback) {
+      const nextPayouts = readLocalList(STORAGE_KEYS.payouts).map((p) =>
+        p.id === req.id ? { ...p, status: 'Paid', note } : p
+      );
+      localStorage.setItem(STORAGE_KEYS.payouts, JSON.stringify(nextPayouts));
+      setPayoutRequests(nextPayouts);
+
+      const uKey = `studcrack_user_${req.uid}`;
+      const u = JSON.parse(localStorage.getItem(uKey) || 'null');
+      if (u) {
+        u.transactions = (u.transactions || []).map((t) => (t.id === req.id ? { ...t, status: 'Paid', note } : t));
+        u.notifications = [
+          { id: `paid_${Date.now()}`, title: 'UPI Payout Paid', content: `₹${Number(req.inrAmount).toFixed(2)} sent to ${req.upi} (UTR: ${cleanUtr}).`, read: false, timestamp: Date.now() },
+          ...(u.notifications || []),
+        ];
+        localStorage.setItem(uKey, JSON.stringify(u));
+        if (req.uid === user?.uid) setUserData(u);
+      }
+      broadcastSync('payouts');
+    } else if (db) {
+      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'payouts', req.id), { status: 'Paid', note });
+      const uRef = doc(db, 'artifacts', appId, 'users', req.uid);
+      const snap = await getDoc(uRef);
+      if (snap.exists()) {
+        const d = snap.data();
+        const txs = (d.transactions || []).map((t) => (t.id === req.id ? { ...t, status: 'Paid', note } : t));
+        await updateDoc(uRef, { transactions: txs });
+      }
+    }
+    notify(`Marked paid with UTR ${cleanUtr}`);
+  };
+
+  const handleRefundPayout = async (req) => {
+    const reason = window.prompt('Reason for rejecting & refunding EMD (optional):', 'Invalid UPI / payout declined');
+    if (reason === null) return;
+
+    if (isFallback) {
+      const nextPayouts = readLocalList(STORAGE_KEYS.payouts).map((p) =>
+        p.id === req.id ? { ...p, status: 'Rejected', note: reason } : p
+      );
+      localStorage.setItem(STORAGE_KEYS.payouts, JSON.stringify(nextPayouts));
+      setPayoutRequests(nextPayouts);
+
+      const uKey = `studcrack_user_${req.uid}`;
+      const u = JSON.parse(localStorage.getItem(uKey) || 'null');
+      if (u) {
+        u.balance = (u.balance || 0) + req.amount;
+        u.transactions = [
+          { id: `ref_${Date.now()}`, type: 'Refund', amount: req.amount, upi: req.upi, note: reason, status: 'Completed', timestamp: Date.now() },
+          ...(u.transactions || []).map((t) => (t.id === req.id ? { ...t, status: 'Rejected', note: reason } : t)),
+        ];
+        localStorage.setItem(uKey, JSON.stringify(u));
+        if (req.uid === user?.uid) setUserData(u);
+        syncPublicProfile(u);
+      }
+      broadcastSync('payouts');
+    } else if (db) {
+      await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'payouts', req.id), { status: 'Rejected', note: reason });
+      const uRef = doc(db, 'artifacts', appId, 'users', req.uid);
+      const snap = await getDoc(uRef);
+      if (snap.exists()) {
+        const d = snap.data();
+        const txs = [
+          { id: `ref_${Date.now()}`, type: 'Refund', amount: req.amount, upi: req.upi, note: reason, status: 'Completed', timestamp: Date.now() },
+          ...(d.transactions || []).map((t) => (t.id === req.id ? { ...t, status: 'Rejected', note: reason } : t)),
+        ];
+        await updateDoc(uRef, { balance: increment(req.amount), transactions: txs });
+      }
+    }
+    notify(`Refunded +${req.amount} EMD to @${req.username}`, 'info');
   };
 
   // Daily streak check
   useEffect(() => {
-    if (!user || !userData?.onboardingComplete || !userData?.lastActive) return;
+    if (!user?.uid || !userData?.lastActive) return;
     const now = Date.now();
     const diffDays = Math.floor((now - userData.lastActive) / (1000 * 60 * 60 * 24));
     if (diffDays === 1) {
@@ -502,7 +699,7 @@ function StudcrackApp() {
     } else if (diffDays > 1) {
       updateProfile({ streak: 1, lastActive: now });
     }
-  }, [user, dataReady, userData?.onboardingComplete]);
+  }, [user?.uid]);
 
   // Clipboard
   const handleCopy = useCallback(
@@ -569,7 +766,7 @@ function StudcrackApp() {
     }, 1000);
   };
 
-  // Real study material / lecture / PYQ / playlist upload
+  // Real material upload
   const handleUpload = async (e, opts = {}) => {
     const formData = new FormData(e.currentTarget);
     const title = String(formData.get('title') || '').trim();
@@ -607,8 +804,7 @@ function StudcrackApp() {
             await uploadBytes(ref, file);
             fileUrl = await getDownloadURL(ref);
             fileStorage = 'firebase';
-          } catch (uploadErr) {
-            console.warn('Firebase Storage upload failed, saving locally in IndexedDB:', uploadErr);
+          } catch {
             await saveLocalFile(materialId, file);
             localFileId = materialId;
             fileStorage = 'indexeddb';
@@ -642,6 +838,7 @@ function StudcrackApp() {
             }
           : {}),
         authorName: userData.displayName || userData.username,
+        authorAvatarUrl: userData.avatarUrl || '',
         authorSeed: userData.avatarSeed,
         authorId: user.uid,
         views: 0,
@@ -666,11 +863,10 @@ function StudcrackApp() {
         await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'notes'), newItem);
       }
 
-      // Real reward for contributing study material
       await updateProfile({ balance: increment(10) });
       setModals((p) => ({ ...p, upload: false }));
-      notify(`Published live! Earned +10 EMD`);
-      addNotification('Upload Published', `"${title}" is now live in ${type === 'PYQ' ? 'PYQs' : type === 'LECTURE' ? 'Lectures' : type === 'PLAYLIST' ? 'Playlists' : 'Notes'}.`);
+      notify('Published live! Earned +10 EMD');
+      addNotification('Upload Published', `"${title}" is now live.`);
     } catch (err) {
       console.error('Upload failed:', err);
       notify('Upload failed. Please try again.', 'error');
@@ -679,28 +875,20 @@ function StudcrackApp() {
     }
   };
 
-  // Delete material (author only)
   const handleDeleteNote = async (item) => {
     if (!item || item.authorId !== user?.uid) return;
-    if (item.localFileId) {
-      await deleteLocalFile(item.localFileId);
-    }
+    if (item.localFileId) await deleteLocalFile(item.localFileId);
     if (isFallback) {
       const updated = readLocalList(STORAGE_KEYS.notes).filter((n) => n.id !== item.id);
       localStorage.setItem(STORAGE_KEYS.notes, JSON.stringify(updated));
       setNotes(updated);
       broadcastSync('notes');
     } else if (db) {
-      try {
-        await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'notes', item.id));
-      } catch (err) {
-        console.error('Delete failed:', err);
-      }
+      await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'notes', item.id));
     }
     notify('Upload removed', 'info');
   };
 
-  // Real quiz creation & deletion
   const handleCreateQuiz = async (quizPayload) => {
     const quizDoc = {
       ...quizPayload,
@@ -734,7 +922,6 @@ function StudcrackApp() {
     notify('Quiz deleted', 'info');
   };
 
-  // Real view counter increment when opening a material
   const handleSelectNote = async (note) => {
     const isOwned = note.authorId === user?.uid || userData?.purchasedContent?.includes(note.id);
     if (note.isPremium && !isOwned) {
@@ -753,18 +940,14 @@ function StudcrackApp() {
       setNotes(list);
       broadcastSync('notes');
     } else if (db) {
-      updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'notes', note.id), {
-        views: increment(1),
-      }).catch(() => {});
+      updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'notes', note.id), { views: increment(1) }).catch(() => {});
     }
   };
 
-  // Real like toggle persisted on both user & material
   const toggleLikeNote = async (noteId) => {
     const current = userData?.likedNotes || [];
     const wasLiked = current.includes(noteId);
-    const updatedUserLikes = wasLiked ? current.filter((id) => id !== noteId) : [...current, noteId];
-    updateProfile({ likedNotes: updatedUserLikes });
+    updateProfile({ likedNotes: wasLiked ? current.filter((id) => id !== noteId) : [...current, noteId] });
 
     if (isFallback) {
       const list = readLocalList(STORAGE_KEYS.notes).map((n) =>
@@ -774,9 +957,7 @@ function StudcrackApp() {
       setNotes(list);
       broadcastSync('notes');
     } else if (db) {
-      updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'notes', noteId), {
-        likes: increment(wasLiked ? -1 : 1),
-      }).catch(() => {});
+      updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'notes', noteId), { likes: increment(wasLiked ? -1 : 1) }).catch(() => {});
     }
   };
 
@@ -825,17 +1006,28 @@ function StudcrackApp() {
 
   const unreadCount = userData?.notifications?.filter((n) => !n.read).length || 0;
 
-  if (showSplash || !userData) return <SplashScreen progress={splashProgress} />;
+  if (showSplash || !authReady) return <SplashScreen progress={splashProgress} />;
+
+  // Logged out → Show sleek real AuthModal (Login / Sign Up with Camera/Photos avatar)
+  if (!user || !userData) {
+    return (
+      <div className="min-h-screen hero-mesh relative flex items-center justify-center p-4">
+        <div className="absolute inset-0 subtle-grid pointer-events-none" />
+        <Toast notification={notification} />
+        <AuthModal
+          open
+          isFirebaseMode={!isFallback}
+          onLogin={handleLogin}
+          onRegister={handleRegister}
+          onGoogleLogin={handleGoogleLogin}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F6F8FC] dark:bg-[#090F1D] text-slate-900 dark:text-slate-100 flex transition-colors duration-300 overflow-x-clip">
       <Toast notification={notification} />
-
-      <OnboardingModal
-        open={!userData.onboardingComplete}
-        initialSeed={userData.avatarSeed}
-        onComplete={handleCompleteOnboarding}
-      />
 
       <Sidebar
         activeTab={activeTab}
@@ -844,6 +1036,7 @@ function StudcrackApp() {
         onOpenUpload={() => handleOpenUploadWithType('NOTE')}
         onOpenWallet={() => setModals((m) => ({ ...m, wallet: true }))}
         onOpenSpin={() => setModals((m) => ({ ...m, spin: true }))}
+        onLogout={handleLogout}
       />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-screen">
@@ -937,6 +1130,7 @@ function StudcrackApp() {
               onDeleteNote={handleDeleteNote}
               onToggleSave={toggleSaveOffline}
               onToggleLike={toggleLikeNote}
+              onLogout={handleLogout}
             />
           )}
         </main>
@@ -948,11 +1142,11 @@ function StudcrackApp() {
               <button type="button" onClick={() => setModals((m) => ({ ...m, cloudSetup: true }))} className="hover:text-indigo-500 transition-colors">
                 Cloud Sync
               </button>
-              <button type="button" onClick={() => setModals((m) => ({ ...m, supportGroup: true }))} className="hover:text-indigo-500 transition-colors">
-                Community
-              </button>
               <button type="button" onClick={() => setModals((m) => ({ ...m, settings: true }))} className="hover:text-indigo-500 transition-colors">
-                Settings
+                UPI Settings
+              </button>
+              <button type="button" onClick={handleLogout} className="hover:text-rose-500 transition-colors">
+                Log Out
               </button>
             </div>
           </div>
@@ -1017,7 +1211,14 @@ function StudcrackApp() {
         setUpiPaymentDetail={setUpiPaymentDetail}
         isVerifyingUpi={isVerifyingUpi}
         setIsVerifyingUpi={setIsVerifyingUpi}
+        onLogout={handleLogout}
         onResetDemo={handleResetDemo}
+        upiSettings={upiSettings}
+        onSaveUpiSettings={handleSaveUpiSettings}
+        payoutRequests={payoutRequests}
+        onCreatePayout={handleCreatePayout}
+        onSettlePayout={handleSettlePayout}
+        onRefundPayout={handleRefundPayout}
       />
     </div>
   );

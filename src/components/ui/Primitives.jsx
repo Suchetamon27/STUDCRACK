@@ -28,7 +28,7 @@ export function BrandLogo({ size = 'md', showTagline = false }) {
   );
 }
 
-export function Avatar({ seed, alt = 'Avatar', size = 'md', ring = false, className = '' }) {
+export function Avatar({ seed, src, alt = 'Avatar', size = 'md', ring = false, className = '' }) {
   const sizes = {
     xs: 'w-6 h-6',
     sm: 'w-8 h-8',
@@ -37,9 +37,10 @@ export function Avatar({ seed, alt = 'Avatar', size = 'md', ring = false, classN
     xl: 'w-24 h-24',
     '2xl': 'w-28 h-28 sm:w-32 sm:h-32',
   };
+  const imgSrc = src || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(seed || 'studcrack')}`;
   return (
     <img
-      src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(seed || 'studcrack')}`}
+      src={imgSrc}
       alt={alt}
       loading="lazy"
       className={`${sizes[size] || sizes.md} rounded-full object-cover bg-indigo-50 dark:bg-slate-800 shrink-0 ${

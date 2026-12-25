@@ -118,7 +118,7 @@ export function RankingView({ users, notes = [], tab, setTab, currentUid, onOpen
                         />
                       )}
                       <div className={`rounded-full p-1 ring-4 ${ring} bg-white dark:bg-slate-900 shadow-lg`}>
-                        <Avatar seed={p.avatarSeed || p.username} size={isFirst ? 'xl' : 'lg'} />
+                        <Avatar src={p.avatarUrl} seed={p.avatarSeed || p.username} size={isFirst ? 'xl' : 'lg'} />
                       </div>
                       <span
                         className={`absolute -bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full text-[11px] font-bold shadow ${badge}`}
@@ -190,7 +190,7 @@ export function RankingView({ users, notes = [], tab, setTab, currentUid, onOpen
                       >
                         {idx + 1}
                       </span>
-                      <Avatar seed={u.avatarSeed || u.username} size="md" ring={isMe} />
+                      <Avatar src={u.avatarUrl} seed={u.avatarSeed || u.username} size="md" ring={isMe} />
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <p className="font-semibold text-sm text-slate-900 dark:text-white truncate">

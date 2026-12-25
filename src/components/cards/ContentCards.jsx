@@ -182,7 +182,7 @@ export function MaterialCard({
 
         <div className="mt-auto pt-3.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 mt-4">
           <div className="flex items-center gap-2 min-w-0">
-            <Avatar seed={item.authorSeed || item.authorName} size="xs" />
+            <Avatar src={item.authorAvatarUrl} seed={item.authorSeed || item.authorName} size="xs" />
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate leading-tight">
                 {item.authorName}
