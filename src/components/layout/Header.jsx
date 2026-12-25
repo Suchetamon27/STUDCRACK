@@ -45,7 +45,7 @@ export function Header({
                 {meta.title}
               </h1>
               <span
-                title={isFallback ? 'Saved locally in browser storage' : 'Synced live with Firebase Cloud'}
+                title={isFallback ? 'Real data synced across tabs on this device — connect Firebase in Settings for multi-device sync' : 'Synced live with Firebase Cloud'}
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                   isFallback
                     ? 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -53,7 +53,7 @@ export function Header({
                 }`}
               >
                 {isFallback ? <CloudOff size={10} /> : <CloudCheck size={10} />}
-                {isFallback ? 'Local' : 'Cloud'}
+                {isFallback ? 'Local Live' : 'Cloud Live'}
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate leading-tight">

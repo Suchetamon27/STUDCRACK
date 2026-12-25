@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { doc, getDoc, updateDoc, increment } from 'firebase/firestore';
 import {
   Search, Bell, ToggleLeft, ToggleRight, UserCircle, Trash2, Lightbulb,
@@ -6,16 +6,180 @@ import {
   ArrowUpRight, CheckCircle2, Clock, Check, Copy, Users, Share2, DownloadCloud,
   Heart, Eye, BookOpen, ShieldCheck, QrCode, CreditCard, RotateCw, X,
   MessageCircle, ExternalLink, PlayCircle, Sparkles, Send, Trophy,
-  CheckCheck, Sun, Moon, RefreshCw, Plus, FileText,
+  CheckCheck, Sun, Moon, RefreshCw, Plus, FileText, FileCheck2, ListVideo,
+  Upload, Paperclip, Cloud, AlertCircle, Link2, Download,
 } from 'lucide-react';
 import {
-  EXAMS_LIST, COLLEGES_LIST, COVER_THEMES, TOP_UP_PACKS, QUIZZES_DATA,
-  WHATSAPP_COMMUNITY_LINK, UPLOAD_COVER_PRESETS, formatRelativeTime,
+  EXAMS_LIST, COLLEGES_LIST, SUBJECTS_LIST, COVER_THEMES, TOP_UP_PACKS,
+  WHATSAPP_COMMUNITY_LINK, MATERIAL_TYPES, formatRelativeTime, formatFileSize,
+  extractYouTubeId, extractYouTubePlaylistId, getMaterialThumbnail,
 } from '../../data/seedData';
-import { db } from '../../services/firebase';
+import {
+  db, configSource, saveFirebaseConfigFromText, clearSavedFirebaseConfig,
+} from '../../services/firebase';
+import { getLocalFile } from '../../services/storage';
 import { Modal, Avatar, ProgressRing, EmptyState } from '../ui/Primitives';
 import { SpinWheel } from '../ui/SpinWheel';
-import { NoteCard } from '../cards/ContentCards';
+import { MaterialCard } from '../cards/ContentCards';
+
+function RealFileViewer({ item, notify }) {
+  const [blobUrl, setBlobUrl] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const ytId = extractYouTubeId(item?.externalUrl);
+  const ytPlaylistId = extractYouTubePlaylistId(item?.externalUrl);
+  const fileUrl = item?.fileUrl || blobUrl;
+  const isPdf = (item?.fileType || '').includes('pdf') || (item?.fileName || '').toLowerCase().endsWith('.pdf');
+  const isImage = (item?.fileType || '').startsWith('image/');
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl = null;
+
+    if (!item?.fileUrl && item?.localFileId) {
+      setLoading(true);
+      getLocalFile(item.localFileId)
+        .then((rec) => {
+          if (!active) return;
+          if (rec?.blob) {
+            createdUrl = URL.createObjectURL(rec.blob);
+            setBlobUrl(createdUrl);
+          }
+          setLoading(false);
+        })
+        .catch(() => {
+          if (active) setLoading(false);
+        });
+    } else {
+      setBlobUrl(null);
+      setLoading(false);
+    }
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [item?.id, item?.fileUrl, item?.localFileId]);
+
+  const handleDownload = () => {
+    if (!fileUrl) {
+      if (item?.externalUrl) {
+        window.open(item.externalUrl, '_blank', 'noopener,noreferrer');
+      } else {
+        notify('No downloadable file attached to this post', 'info');
+      }
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = fileUrl;
+    a.download = item.fileName || `${item.title}.pdf`;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    notify(`Downloading ${item.fileName || 'file'}…`);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Real YouTube Video Embed */}
+      {ytId && (
+        <div className="aspect-video w-full rounded-2xl overflow-hidden bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <iframe
+            title={item.title}
+            src={`https://www.youtube.com/embed/${ytId}${ytPlaylistId ? `?list=${ytPlaylistId}` : ''}`}
+            className="w-full h-full"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowFullScreen
+          />
+        </div>
+      )}
+
+      {/* Real YouTube Playlist Embed (when only playlist link given) */}
+      {!ytId && ytPlaylistId && (
+        <div className="aspect-video w-full rounded-2xl overflow-hidden bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-sm">
+          <iframe
+            title={item.title}
+            src={`https://www.youtube.com/embed/videoseries?list=${ytPlaylistId}`}
+            className="w-full h-full"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowFullScreen
+          />
+        </div>
+      )}
+
+      {/* Real Attached File Preview */}
+      {loading && (
+        <div className="p-8 rounded-2xl bg-slate-50 dark:bg-slate-800/60 text-center text-xs text-slate-500">
+          Loading attached file…
+        </div>
+      )}
+
+      {!loading && fileUrl && isImage && (
+        <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800">
+          <img src={fileUrl} alt={item.fileName || item.title} className="w-full max-h-[420px] object-contain mx-auto" />
+        </div>
+      )}
+
+      {!loading && fileUrl && isPdf && (
+        <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800 h-[380px] sm:h-[460px]">
+          <iframe title={item.fileName || item.title} src={fileUrl} className="w-full h-full" />
+        </div>
+      )}
+
+      {/* File / Link Action Bar */}
+      {(item.fileName || item.externalUrl) && (
+        <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+              {item.fileName ? <Paperclip size={17} /> : <Link2 size={17} />}
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                {item.fileName || item.externalUrl}
+              </p>
+              <p className="text-[11px] text-slate-400">
+                {item.fileSize ? formatFileSize(item.fileSize) : item.fileStorage === 'firebase' ? 'Cloud hosted' : item.localFileId ? 'Stored locally in browser' : 'External link'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {item.externalUrl && (
+              <a
+                href={item.externalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 flex items-center gap-1.5"
+              >
+                <ExternalLink size={13} /> Open Link
+              </a>
+            )}
+            {(fileUrl || item.fileName) && (
+              <button
+                type="button"
+                onClick={handleDownload}
+                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Download size={13} /> Download
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!loading && !fileUrl && item.localFileId && (
+        <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200/70 dark:border-amber-500/20 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+          <AlertCircle size={15} className="shrink-0 mt-0.5" />
+          <span>
+            This file was uploaded in local browser storage on another browser/device. Connect Firebase Storage in Settings for cross-device file downloads.
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ModalSystem({
   modals,
@@ -23,6 +187,7 @@ export function ModalSystem({
   closeAllModals,
   userData,
   notes,
+  quizzes,
   allProfiles,
   setAllProfiles,
   searchQuery,
@@ -33,6 +198,9 @@ export function ModalSystem({
   spinRotation,
   adTimer,
   handleUpload,
+  isUploading,
+  uploadTypePreset,
+  handleCreateQuiz,
   pushEnabled,
   setPushEnabled,
   isDark,
@@ -45,6 +213,7 @@ export function ModalSystem({
   toggleFollowUser,
   handleCopyNoteLink,
   handleSelectNote,
+  handleDeleteNote,
   toggleSaveOffline,
   toggleLikeNote,
   isFirebaseFallback,
@@ -66,33 +235,52 @@ export function ModalSystem({
   setUpiPaymentDetail,
   isVerifyingUpi,
   setIsVerifyingUpi,
-  // Course & Playlist preview
-  activeCourse,
-  setActiveCourse,
-  activePlaylist,
-  setActivePlaylist,
   onResetDemo,
 }) {
   const [notebookFilter, setNotebookFilter] = useState('All');
   const [plannerFilter, setPlannerFilter] = useState('All');
   const [withdrawAmount, setWithdrawAmount] = useState('');
+
+  // Upload form local state
+  const [uploadType, setUploadType] = useState(uploadTypePreset || 'NOTE');
+  const [uploadFile, setUploadFile] = useState(null);
+  const [uploadUrl, setUploadUrl] = useState('');
   const [uploadIsPremium, setUploadIsPremium] = useState(false);
-  const [uploadCover, setUploadCover] = useState(UPLOAD_COVER_PRESETS[0]);
 
-  const close = () => {
-    closeAllModals();
-  };
+  // Sync preset when opening upload modal from quick CTAs
+  useEffect(() => {
+    if (modals.upload && uploadTypePreset) {
+      setUploadType(uploadTypePreset);
+    }
+  }, [modals.upload, uploadTypePreset]);
 
-  // --- SEARCH RESULTS ---
+  // Create Quiz state
+  const [quizTitle, setQuizTitle] = useState('');
+  const [quizExam, setQuizExam] = useState('GATE');
+  const [quizReward, setQuizReward] = useState(50);
+  const [quizQuestions, setQuizQuestions] = useState([
+    { question: '', options: ['', '', '', ''], answer: 0 },
+  ]);
+
+  // Cloud Setup state
+  const [firebaseJsonInput, setFirebaseJsonInput] = useState('');
+  const [firebaseError, setFirebaseError] = useState('');
+
+  const close = () => closeAllModals();
+
+  // Search results (real uploaded materials only)
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return notes.slice(0, 6);
+    if (!q) return notes.slice(0, 8);
     return notes.filter(
       (n) =>
         n.title?.toLowerCase().includes(q) ||
         n.exam?.toLowerCase().includes(q) ||
+        n.subject?.toLowerCase().includes(q) ||
         n.authorName?.toLowerCase().includes(q) ||
-        n.summary?.toLowerCase().includes(q)
+        String(n.year || '').includes(q) ||
+        n.summary?.toLowerCase().includes(q) ||
+        n.type?.toLowerCase().includes(q)
     );
   }, [notes, searchQuery]);
 
@@ -143,34 +331,6 @@ export function ModalSystem({
     );
     setWithdrawAmount('');
     setModals((p) => ({ ...p, withdraw: false, wallet: true }));
-
-    setTimeout(() => {
-      if (isFirebaseFallback) {
-        const localKey = `studcrack_user_${user.uid}`;
-        const localUser = JSON.parse(localStorage.getItem(localKey) || 'null');
-        if (localUser?.transactions) {
-          const updatedTxs = localUser.transactions.map((t) =>
-            t.id === newTxId ? { ...t, status: 'Completed' } : t
-          );
-          updateProfile({ transactions: updatedTxs });
-        }
-      } else if (db) {
-        const userRef = doc(db, 'artifacts', appId, 'users', user.uid);
-        getDoc(userRef)
-          .then((snap) => {
-            if (snap.exists()) {
-              const txs = snap.data().transactions || [];
-              const updatedTxs = txs.map((t) => (t.id === newTxId ? { ...t, status: 'Completed' } : t));
-              updateDoc(userRef, { transactions: updatedTxs });
-            }
-          })
-          .catch((err) => console.error('Transaction completion error:', err));
-      }
-      addNotification(
-        'Withdrawal Completed',
-        `Your payout of ${amount} EMD (₹${(amount * 0.02).toFixed(2)}) has been processed to ${upi}.`
-      );
-    }, 10000);
   };
 
   // --- REFERRAL ---
@@ -189,9 +349,9 @@ export function ModalSystem({
       return;
     }
 
-    const targetUser = allProfiles.find((p) => p.username.toLowerCase() === code);
+    const targetUser = allProfiles.find((p) => p.username?.toLowerCase() === code);
     if (!targetUser) {
-      notify('Referral code not found. Try e.g. rohan_cse', 'error');
+      notify('No registered user found with that username', 'error');
       return;
     }
 
@@ -273,9 +433,9 @@ export function ModalSystem({
     notify('Target deleted', 'info');
   };
 
-  // --- QUIZ ---
+  // --- QUIZ PLAYER ---
   const handleQuizComplete = (quizId, score, total) => {
-    const quiz = QUIZZES_DATA.find((q) => q.id === quizId);
+    const quiz = quizzes.find((q) => q.id === quizId);
     if (!quiz) return;
     const completed = userData.completedQuizzes || [];
     if (completed.includes(quizId)) {
@@ -284,11 +444,11 @@ export function ModalSystem({
     }
     if (score === total) {
       updateProfile({
-        balance: increment(quiz.reward),
+        balance: increment(quiz.reward || 50),
         completedQuizzes: [...completed, quizId],
       });
-      notify(`Perfect score! Earned +${quiz.reward} EMD`);
-      addNotification('Quiz Mastered', `You scored ${score}/${total} on "${quiz.title}" and earned +${quiz.reward} EMD.`);
+      notify(`Perfect score! Earned +${quiz.reward || 50} EMD`);
+      addNotification('Quiz Mastered', `You scored ${score}/${total} on "${quiz.title}" and earned +${quiz.reward || 50} EMD.`);
     } else {
       notify(`Score: ${score}/${total}. Score 100% to claim EMD`, 'info');
     }
@@ -324,6 +484,31 @@ export function ModalSystem({
     setQuizFinished(false);
   };
 
+  // --- QUIZ CREATOR ---
+  const handleQuizFormSubmit = async (e) => {
+    e.preventDefault();
+    const cleanQuestions = quizQuestions.filter(
+      (q) => q.question.trim() && q.options.every((o) => o.trim())
+    );
+    if (!quizTitle.trim() || cleanQuestions.length === 0) {
+      notify('Add a quiz title and fill all question options', 'error');
+      return;
+    }
+    await handleCreateQuiz({
+      title: quizTitle.trim(),
+      category: quizExam,
+      reward: Math.max(10, Number(quizReward) || 50),
+      questions: cleanQuestions.map((q) => ({
+        question: q.question.trim(),
+        options: q.options.map((o) => o.trim()),
+        answer: Number(q.answer) || 0,
+      })),
+    });
+    setQuizTitle('');
+    setQuizQuestions([{ question: '', options: ['', '', '', ''], answer: 0 }]);
+    setModals((p) => ({ ...p, createQuiz: false }));
+  };
+
   // --- PAYMENTS ---
   const triggerTopupPayment = (pack) => {
     setUpiPaymentDetail({ type: 'topup', item: pack, amount: pack.inr, emdReward: pack.emd });
@@ -346,14 +531,8 @@ export function ModalSystem({
     });
     notify('Unlocked successfully with Emeralds!');
     addNotification('Content Unlocked', `Unlocked "${item.title}" using ${item.priceEmd.toLocaleString()} EMD.`);
-    setModals((p) => ({ ...p, purchaseContent: false }));
+    setModals((p) => ({ ...p, purchaseContent: false, viewNote: item }));
     setPurchaseItem(null);
-
-    if (item.type === 'COURSE') {
-      setActiveCourse(item);
-    } else {
-      setModals((p) => ({ ...p, viewNote: item }));
-    }
   };
 
   const handleUpiVerificationSubmit = (e) => {
@@ -372,19 +551,10 @@ export function ModalSystem({
         updateProfile({
           purchasedContent: [...(userData.purchasedContent || []), upiPaymentDetail.item.id],
         });
-        notify('Payment verified! Content unlocked.');
-        addNotification(
-          'Payment Verified',
-          `Payment of ₹${upiPaymentDetail.amount} (UTR: ${utr}) unlocked "${upiPaymentDetail.item.title}".`
-        );
+        notify('Payment recorded! Content unlocked.');
         const item = upiPaymentDetail.item;
         setUpiPaymentDetail(null);
-        setModals((p) => ({ ...p, upiPayment: false }));
-        if (item.type === 'COURSE') {
-          setActiveCourse(item);
-        } else {
-          setModals((p) => ({ ...p, viewNote: item }));
-        }
+        setModals((p) => ({ ...p, upiPayment: false, viewNote: item }));
       } else {
         const newTx = {
           id: `tx_topup_${Date.now()}`,
@@ -398,15 +568,43 @@ export function ModalSystem({
           balance: increment(upiPaymentDetail.emdReward),
           transactions: [newTx, ...(userData.transactions || [])],
         });
-        notify(`Top-up complete! +${upiPaymentDetail.emdReward.toLocaleString()} EMD`);
-        addNotification(
-          'Emerald Deposit Credited',
-          `+${upiPaymentDetail.emdReward.toLocaleString()} EMD added via UPI.`
-        );
+        notify(`Top-up recorded! +${upiPaymentDetail.emdReward.toLocaleString()} EMD`);
         setUpiPaymentDetail(null);
         setModals((p) => ({ ...p, upiPayment: false, wallet: true }));
       }
-    }, 1500);
+    }, 1000);
+  };
+
+  // --- CLOUD CONFIG ---
+  const handleSaveFirebaseConfig = (e) => {
+    e.preventDefault();
+    try {
+      saveFirebaseConfigFromText(firebaseJsonInput);
+      setFirebaseError('');
+      notify('Firebase config saved! Reloading into live Cloud Sync…');
+      setTimeout(() => window.location.reload(), 600);
+    } catch (err) {
+      setFirebaseError(err.message || 'Invalid JSON config');
+    }
+  };
+
+  const handleDisconnectFirebase = () => {
+    clearSavedFirebaseConfig();
+    notify('Disconnected cloud config. Reloading…', 'info');
+    setTimeout(() => window.location.reload(), 500);
+  };
+
+  const handleUploadFormSubmit = async (e) => {
+    e.preventDefault();
+    await handleUpload(e, {
+      type: uploadType,
+      file: uploadFile,
+      externalUrl: uploadUrl.trim(),
+      isPremium: uploadIsPremium,
+    });
+    setUploadFile(null);
+    setUploadUrl('');
+    setUploadIsPremium(false);
   };
 
   if (!userData) return null;
@@ -422,10 +620,7 @@ export function ModalSystem({
     (t) => plannerFilter === 'All' || t.status === plannerFilter
   );
 
-  const handleUploadFormSubmit = (e) => {
-    handleUpload(e, { isPremium: uploadIsPremium, cover: uploadCover });
-    setUploadIsPremium(false);
-  };
+  const ytPreviewId = extractYouTubeId(uploadUrl);
 
   return (
     <>
@@ -433,8 +628,8 @@ export function ModalSystem({
       <Modal
         open={modals.search}
         onClose={close}
-        title="Search Library"
-        subtitle="Find notes by title, exam, or contributor"
+        title="Search Live Library"
+        subtitle="Find real notes, lectures, PYQs, subjects & authors"
         maxWidth="max-w-xl"
       >
         <div className="space-y-4">
@@ -444,7 +639,7 @@ export function ModalSystem({
               autoFocus
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search algorithms, WBJEE, Rohan..."
+              placeholder="Search title, exam, subject, year, author…"
               className="w-full bg-transparent outline-none text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400"
             />
             {searchQuery && (
@@ -467,7 +662,7 @@ export function ModalSystem({
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                   searchQuery.toLowerCase() === tag.toLowerCase()
                     ? 'bg-indigo-600 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 dark:hover:bg-indigo-500/20'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                 }`}
               >
                 #{tag}
@@ -477,54 +672,87 @@ export function ModalSystem({
 
           <div className="space-y-2 pt-1">
             {searchResults.length > 0 ? (
-              searchResults.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  onClick={() => {
-                    close();
-                    handleSelectNote(n);
-                  }}
-                  className="w-full p-3 rounded-2xl border border-slate-100 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-500/50 hover:bg-slate-50 dark:hover:bg-slate-800/50 flex items-center gap-3.5 text-left transition-all"
-                >
-                  <img src={n.image} alt={n.title} className="w-14 h-12 rounded-xl object-cover shrink-0 bg-slate-100 dark:bg-slate-800" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{n.title}</p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {n.exam} · by {n.authorName}
-                    </p>
-                  </div>
-                  {n.isPremium && <Crown size={15} className="text-amber-500 shrink-0" />}
-                </button>
-              ))
+              searchResults.map((n) => {
+                const thumb = getMaterialThumbnail(n);
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => {
+                      close();
+                      handleSelectNote(n);
+                    }}
+                    className="w-full p-3 rounded-2xl border border-slate-100 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-500/50 hover:bg-slate-50 dark:hover:bg-slate-800/50 flex items-center gap-3.5 text-left transition-all"
+                  >
+                    {thumb ? (
+                      <img src={thumb} alt={n.title} className="w-14 h-12 rounded-xl object-cover shrink-0 bg-slate-100 dark:bg-slate-800" />
+                    ) : (
+                      <div className="w-14 h-12 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                        {n.type === 'LECTURE' ? <PlayCircle size={20} /> : n.type === 'PYQ' ? <FileCheck2 size={20} /> : n.type === 'PLAYLIST' ? <ListVideo size={20} /> : <FileText size={20} />}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{n.title}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {n.type || 'NOTE'} · {n.exam}{n.year ? ` (${n.year})` : ''} · by {n.authorName}
+                      </p>
+                    </div>
+                    {n.isPremium && <Crown size={15} className="text-amber-500 shrink-0" />}
+                  </button>
+                );
+              })
             ) : (
               <EmptyState
                 icon={Search}
-                title="No matching materials"
-                description={`We couldn't find anything matching "${searchQuery}".`}
+                title={notes.length === 0 ? 'No materials uploaded yet' : 'No matching materials'}
+                description={
+                  notes.length === 0
+                    ? 'Upload a real study note, lecture, or PYQ paper to see it appear here.'
+                    : `No real uploads matched "${searchQuery}".`
+                }
               />
             )}
           </div>
         </div>
       </Modal>
 
-      {/* NOTE VIEWER */}
+      {/* REAL MATERIAL VIEWER */}
       <Modal
         open={Boolean(modals.viewNote)}
         onClose={close}
-        title={modals.viewNote?.exam || 'Study Note'}
-        subtitle={modals.viewNote ? `${modals.viewNote.pages || 12} pages · ${modals.viewNote.readTime || '10 min read'}` : ''}
-        maxWidth="max-w-2xl"
+        title={`${modals.viewNote?.type || 'NOTE'} · ${modals.viewNote?.exam || ''}`}
+        subtitle={
+          modals.viewNote
+            ? [modals.viewNote.subject, modals.viewNote.year, modals.viewNote.paperSet].filter(Boolean).join(' · ')
+            : ''
+        }
+        maxWidth="max-w-3xl"
         headerRight={
           modals.viewNote && (
-            <button
-              type="button"
-              onClick={() => handleCopyNoteLink(modals.viewNote)}
-              aria-label="Share link"
-              className="p-2 rounded-xl text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 transition-colors"
-            >
-              <Share2 size={18} />
-            </button>
+            <div className="flex items-center gap-1">
+              {modals.viewNote.authorId === user?.uid && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = modals.viewNote;
+                    close();
+                    handleDeleteNote(target);
+                  }}
+                  aria-label="Delete upload"
+                  className="p-2 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors"
+                >
+                  <Trash2 size={17} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleCopyNoteLink(modals.viewNote)}
+                aria-label="Share link"
+                className="p-2 rounded-xl text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 transition-colors"
+              >
+                <Share2 size={17} />
+              </button>
+            </div>
           )
         }
         footer={
@@ -532,7 +760,7 @@ export function ModalSystem({
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
                 <span className="flex items-center gap-1 tabular-nums">
-                  <Eye size={15} /> {modals.viewNote.views}
+                  <Eye size={15} /> {modals.viewNote.views || 0}
                 </span>
                 <button
                   type="button"
@@ -545,32 +773,21 @@ export function ModalSystem({
                     size={15}
                     fill={userData.likedNotes?.includes(modals.viewNote.id) ? 'currentColor' : 'none'}
                   />
-                  {(modals.viewNote.likes || 0) + (userData.likedNotes?.includes(modals.viewNote.id) ? 1 : 0)}
+                  {modals.viewNote.likes || 0}
                 </button>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => toggleSaveOffline(modals.viewNote.id)}
-                  className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${
-                    userData.library?.includes(modals.viewNote.id)
-                      ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  <DownloadCloud size={15} />
-                  <span className="hidden sm:inline">
-                    {userData.library?.includes(modals.viewNote.id) ? 'Saved Offline' : 'Save Offline'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => notify('Preparing downloadable PDF study sheet…', 'info')}
-                  className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm transition-colors"
-                >
-                  Download PDF
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => toggleSaveOffline(modals.viewNote.id)}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${
+                  userData.library?.includes(modals.viewNote.id)
+                    ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <DownloadCloud size={15} />
+                {userData.library?.includes(modals.viewNote.id) ? 'Saved Offline' : 'Bookmark'}
+              </button>
             </div>
           )
         }
@@ -581,19 +798,17 @@ export function ModalSystem({
               {modals.viewNote.title}
             </h2>
 
-            <div className="aspect-video rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-800">
-              <img src={modals.viewNote.image} alt={modals.viewNote.title} className="w-full h-full object-cover" />
-            </div>
+            <RealFileViewer item={modals.viewNote} notify={notify} />
 
             <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <Avatar seed={modals.viewNote.authorName} size="md" ring />
+                <Avatar seed={modals.viewNote.authorSeed || modals.viewNote.authorName} size="md" ring />
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                     {modals.viewNote.authorName}
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Contributor · {formatRelativeTime(modals.viewNote.timestamp)}
+                    Uploaded {formatRelativeTime(modals.viewNote.timestamp)}
                   </p>
                 </div>
               </div>
@@ -612,123 +827,435 @@ export function ModalSystem({
               )}
             </div>
 
-            <div className="space-y-3">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Overview</h4>
-              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                {modals.viewNote.summary ||
-                  'Curated exam-ready study sheet covering essential concepts, worked shortcuts, diagrams, and quick active-recall prompts.'}
-              </p>
-            </div>
-
-            {modals.viewNote.highlights && (
-              <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-100 dark:border-indigo-500/20 space-y-2.5">
-                <h4 className="text-xs font-bold text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5">
-                  <Sparkles size={14} /> Key Highlights Inside
-                </h4>
-                <ul className="space-y-1.5">
-                  {modals.viewNote.highlights.map((h) => (
-                    <li key={h} className="text-xs text-slate-700 dark:text-slate-300 flex items-start gap-2">
-                      <CheckCircle2 size={14} className="text-emerald-500 shrink-0 mt-0.5" />
-                      <span>{h}</span>
-                    </li>
-                  ))}
-                </ul>
+            {modals.viewNote.summary && (
+              <div className="space-y-1.5">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Description</h4>
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                  {modals.viewNote.summary}
+                </p>
               </div>
             )}
           </div>
         )}
       </Modal>
 
-      {/* COURSE VIEWER */}
+      {/* REAL MATERIAL UPLOAD MODAL */}
       <Modal
-        open={Boolean(activeCourse)}
-        onClose={() => setActiveCourse(null)}
-        title={activeCourse?.provider || 'Course'}
-        subtitle={activeCourse ? `${activeCourse.lessons} lessons · ${activeCourse.duration || '5h+'}` : ''}
+        open={modals.upload}
+        onClose={close}
+        title="Upload Real Study Material"
+        subtitle="Notes, YouTube Lectures, PYQ Papers, or Playlists"
         maxWidth="max-w-xl"
       >
-        {activeCourse && (
-          <div className="space-y-5">
-            <div className="aspect-video rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800">
-              <img src={activeCourse.image} alt={activeCourse.title} className="w-full h-full object-cover" />
-            </div>
-            <div>
-              <h2 className="font-display font-bold text-xl text-slate-900 dark:text-white leading-snug">
-                {activeCourse.title}
-              </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
-                {activeCourse.description}
-              </p>
-            </div>
-            <div className="space-y-2">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Course Modules</h4>
-              {(activeCourse.modules || []).map((mod, i) => (
+        <form onSubmit={handleUploadFormSubmit} className="space-y-4">
+          {/* Type Selector */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {MATERIAL_TYPES.map((mt) => {
+              const active = uploadType === mt.id;
+              return (
                 <button
-                  key={mod}
+                  key={mt.id}
                   type="button"
-                  onClick={() => notify(`Opening module ${i + 1}: ${mod}`, 'info')}
-                  className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 text-left transition-colors"
+                  onClick={() => setUploadType(mt.id)}
+                  className={`py-2.5 px-2 rounded-xl border text-xs font-semibold transition-all ${
+                    active
+                      ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-7 h-7 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                      {i + 1}
-                    </span>
-                    <span className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200 truncate">
-                      {mod}
-                    </span>
-                  </div>
-                  <PlayCircle size={17} className="text-indigo-500 shrink-0" />
+                  {mt.label}
                 </button>
-              ))}
+              );
+            })}
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Title *</label>
+            <input
+              name="title"
+              required
+              placeholder={
+                uploadType === 'PYQ'
+                  ? 'e.g. WBJEE Physics 2024 Question Paper + Key'
+                  : uploadType === 'LECTURE'
+                  ? 'e.g. Complete Graph Theory One-Shot Lecture'
+                  : uploadType === 'PLAYLIST'
+                  ? 'e.g. GATE CSE DBMS Full Playlist'
+                  : 'e.g. Organic Chemistry Named Reactions PDF'
+              }
+              className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm text-slate-900 dark:text-white"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Exam *</label>
+              <select
+                name="exam"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm font-medium text-slate-900 dark:text-white"
+              >
+                {EXAMS_LIST.map((e) => (
+                  <option key={e} value={e}>{e}</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Subject *</label>
+              <select
+                name="subject"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm font-medium text-slate-900 dark:text-white"
+              >
+                {SUBJECTS_LIST.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
             </div>
           </div>
-        )}
-      </Modal>
 
-      {/* PLAYLIST VIEWER */}
-      <Modal
-        open={Boolean(activePlaylist)}
-        onClose={() => setActivePlaylist(null)}
-        title={activePlaylist?.exam || 'Playlist'}
-        subtitle={activePlaylist ? `${activePlaylist.count} videos · ${activePlaylist.duration}` : ''}
-        maxWidth="max-w-xl"
-      >
-        {activePlaylist && (
-          <div className="space-y-5">
-            <div className="relative aspect-video rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800">
-              <img src={activePlaylist.image} alt={activePlaylist.title} className="w-full h-full object-cover" />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-slate-950/20 to-transparent flex items-end p-5">
-                <div>
-                  <h2 className="font-display font-bold text-lg text-white leading-snug">
-                    {activePlaylist.title}
-                  </h2>
-                  <p className="text-xs text-slate-200 mt-0.5">
-                    By {activePlaylist.creator || 'Studcrack'} · {activePlaylist.views} views
-                  </p>
-                </div>
+          {/* PYQ Specific Fields */}
+          {uploadType === 'PYQ' && (
+            <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200/70 dark:border-emerald-500/20">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Exam Year</label>
+                <input
+                  name="year"
+                  type="number"
+                  min="1995"
+                  max="2030"
+                  defaultValue="2025"
+                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 text-sm font-semibold outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Shift / Paper Set</label>
+                <input
+                  name="paperSet"
+                  placeholder="e.g. Set A / Shift 1"
+                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-500/30 text-sm outline-none"
+                />
               </div>
             </div>
-            <div className="space-y-2">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Up Next</h4>
-              {(activePlaylist.tracks || []).map((t) => (
-                <button
-                  key={t.title}
-                  type="button"
-                  onClick={() => notify(`Now playing: ${t.title}`, 'info')}
-                  className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 text-left transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <PlayCircle size={18} className="text-indigo-500 shrink-0" />
-                    <span className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200 truncate">
-                      {t.title}
-                    </span>
-                  </div>
-                  <span className="text-xs text-slate-400 tabular-nums shrink-0">{t.duration}</span>
-                </button>
+          )}
+
+          {/* Real File Upload */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Attach Real File (PDF, Image, DOC, PPT, TXT)
+            </label>
+            <label className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer transition-colors">
+              <Upload size={20} className="text-indigo-500" />
+              {uploadFile ? (
+                <div className="text-center">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate max-w-[320px]">
+                    {uploadFile.name}
+                  </p>
+                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                    {formatFileSize(uploadFile.size)} · Ready to upload
+                  </p>
+                </div>
+              ) : (
+                <div className="text-center">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Click to choose a PDF, photo, or document
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {isFirebaseFallback ? 'Stored in browser IndexedDB locally' : 'Uploaded to Firebase Storage / Cloud'}
+                  </p>
+                </div>
+              )}
+              <input
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.ppt,.pptx,.txt,.md"
+                onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                className="hidden"
+              />
+            </label>
+            {uploadFile && (
+              <button
+                type="button"
+                onClick={() => setUploadFile(null)}
+                className="text-[11px] font-semibold text-rose-500 hover:underline"
+              >
+                Remove selected file
+              </button>
+            )}
+          </div>
+
+          {/* External Link (YouTube / Google Drive / Docs) */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {uploadType === 'LECTURE' || uploadType === 'PLAYLIST'
+                ? 'YouTube Video / Playlist URL'
+                : 'Or External Link (Google Drive, YouTube, GitHub)'}
+            </label>
+            <input
+              name="externalUrl"
+              type="url"
+              value={uploadUrl}
+              onChange={(e) => setUploadUrl(e.target.value)}
+              placeholder="https://youtube.com/watch?v=... or https://drive.google.com/..."
+              className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm text-slate-900 dark:text-white"
+            />
+            {ytPreviewId && (
+              <div className="flex items-center gap-3 p-2 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200/70 dark:border-rose-500/20">
+                <img
+                  src={`https://img.youtube.com/vi/${ytPreviewId}/mqdefault.jpg`}
+                  alt="YouTube preview"
+                  className="w-20 h-12 rounded-lg object-cover shrink-0"
+                />
+                <p className="text-xs font-medium text-rose-700 dark:text-rose-300">
+                  YouTube video detected — will embed playable lecture automatically!
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Description / Topics Covered</label>
+            <textarea
+              name="summary"
+              rows={2}
+              placeholder="Briefly describe the syllabus chapters, key formulas, or answer key notes…"
+              className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm text-slate-900 dark:text-white"
+            />
+          </div>
+
+          {/* Access Pricing */}
+          <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Mark as Premium (Paid)?</span>
+            <button type="button" onClick={() => setUploadIsPremium((p) => !p)}>
+              {uploadIsPremium ? (
+                <ToggleRight size={30} className="text-amber-500" />
+              ) : (
+                <ToggleLeft size={30} className="text-slate-300" />
+              )}
+            </button>
+          </div>
+
+          {uploadIsPremium && (
+            <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200/70 dark:border-amber-500/20">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">Price (INR)</label>
+                <input
+                  name="priceInr"
+                  type="number"
+                  min="10"
+                  defaultValue="29"
+                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-200 text-sm font-semibold outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">Price (EMD)</label>
+                <input
+                  name="priceEmd"
+                  type="number"
+                  min="100"
+                  defaultValue="1450"
+                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-200 text-sm font-semibold outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={isUploading}
+            className="w-full py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-sm font-semibold shadow-glow-brand flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-60"
+          >
+            {isUploading ? (
+              <>
+                <RotateCw size={16} className="animate-spin" /> Uploading…
+              </>
+            ) : (
+              <>
+                <Upload size={16} /> Publish Live (+10 EMD)
+              </>
+            )}
+          </button>
+        </form>
+      </Modal>
+
+      {/* CREATE REAL QUIZ MODAL */}
+      <Modal
+        open={modals.createQuiz}
+        onClose={close}
+        title="Create Real Practice Quiz"
+        subtitle="Publish MCQs for your target exam"
+        maxWidth="max-w-xl"
+      >
+        <form onSubmit={handleQuizFormSubmit} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input
+              value={quizTitle}
+              onChange={(e) => setQuizTitle(e.target.value)}
+              required
+              placeholder="Quiz Title (e.g. GATE OS Scheduling)"
+              className="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:border-indigo-500"
+            />
+            <select
+              value={quizExam}
+              onChange={(e) => setQuizExam(e.target.value)}
+              className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm outline-none"
+            >
+              {EXAMS_LIST.map((ex) => (
+                <option key={ex} value={ex}>{ex}</option>
               ))}
+            </select>
+          </div>
+
+          <div className="space-y-3">
+            {quizQuestions.map((q, qIdx) => (
+              <div key={qIdx} className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">Question {qIdx + 1}</span>
+                  {quizQuestions.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setQuizQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
+                      className="text-rose-500 text-xs font-semibold hover:underline"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+                <input
+                  value={q.question}
+                  onChange={(e) => {
+                    const copy = [...quizQuestions];
+                    copy[qIdx] = { ...copy[qIdx], question: e.target.value };
+                    setQuizQuestions(copy);
+                  }}
+                  required
+                  placeholder="Enter question…"
+                  className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {q.options.map((opt, oIdx) => (
+                    <div key={oIdx} className="flex items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name={`answer_${qIdx}`}
+                        checked={q.answer === oIdx}
+                        onChange={() => {
+                          const copy = [...quizQuestions];
+                          copy[qIdx] = { ...copy[qIdx], answer: oIdx };
+                          setQuizQuestions(copy);
+                        }}
+                        title="Mark as correct answer"
+                        className="accent-emerald-600"
+                      />
+                      <input
+                        value={opt}
+                        onChange={(e) => {
+                          const copy = [...quizQuestions];
+                          const opts = [...copy[qIdx].options];
+                          opts[oIdx] = e.target.value;
+                          copy[qIdx] = { ...copy[qIdx], options: opts };
+                          setQuizQuestions(copy);
+                        }}
+                        required
+                        placeholder={`Option ${['A', 'B', 'C', 'D'][oIdx]}`}
+                        className="flex-1 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-400">Select the radio dot next to the correct answer.</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() =>
+                setQuizQuestions((prev) => [...prev, { question: '', options: ['', '', '', ''], answer: 0 }])
+              }
+              className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+            >
+              <Plus size={14} /> Add Question
+            </button>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-500">Reward EMD:</span>
+              <input
+                type="number"
+                min="10"
+                max="500"
+                value={quizReward}
+                onChange={(e) => setQuizReward(e.target.value)}
+                className="w-20 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-center outline-none"
+              />
             </div>
           </div>
-        )}
+
+          <button
+            type="submit"
+            className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold"
+          >
+            Publish Quiz Live
+          </button>
+        </form>
+      </Modal>
+
+      {/* FIREBASE CLOUD SYNC SETUP MODAL */}
+      <Modal
+        open={modals.cloudSetup}
+        onClose={close}
+        title="Real-Time Cloud Sync (Firebase)"
+        subtitle="Connect Firebase so real users, leaderboard, notes, lectures & PYQs sync across all devices"
+        maxWidth="max-w-lg"
+      >
+        <div className="space-y-4">
+          <div
+            className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+              !isFirebaseFallback
+                ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
+                : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 text-xs font-semibold">
+              <Cloud size={18} />
+              <span>
+                {!isFirebaseFallback
+                  ? `Connected live to Firebase (${configSource})`
+                  : 'Currently running in local browser + multi-tab sync mode'}
+              </span>
+            </div>
+            {configSource === 'settings' && (
+              <button
+                type="button"
+                onClick={handleDisconnectFirebase}
+                className="text-xs font-semibold text-rose-600 hover:underline shrink-0"
+              >
+                Disconnect
+              </button>
+            )}
+          </div>
+
+          <ol className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 list-decimal list-inside leading-relaxed">
+            <li>Create a free project at <b>console.firebase.google.com</b>.</li>
+            <li>Enable <b>Authentication → Anonymous</b>, <b>Firestore Database</b>, and optionally <b>Storage</b>.</li>
+            <li>Add a Web App and paste its JSON config below (or add <code className="text-[11px] bg-slate-100 dark:bg-slate-800 px-1 rounded">VITE_FIREBASE_*</code> secrets in GitHub for all visitors automatically).</li>
+          </ol>
+
+          <form onSubmit={handleSaveFirebaseConfig} className="space-y-3">
+            <textarea
+              value={firebaseJsonInput}
+              onChange={(e) => setFirebaseJsonInput(e.target.value)}
+              rows={6}
+              required
+              placeholder={`{\n  "apiKey": "AIza...",\n  "authDomain": "your-app.firebaseapp.com",\n  "projectId": "your-app",\n  "storageBucket": "your-app.appspot.com",\n  "messagingSenderId": "...",\n  "appId": "..."\n}`}
+              className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-slate-900 dark:text-white outline-none focus:border-indigo-500"
+            />
+            {firebaseError && <p className="text-xs text-rose-500 font-medium">{firebaseError}</p>}
+            <button
+              type="submit"
+              className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm"
+            >
+              Connect Firebase Cloud
+            </button>
+          </form>
+        </div>
       </Modal>
 
       {/* WALLET */}
@@ -740,7 +1267,6 @@ export function ModalSystem({
         maxWidth="max-w-xl"
       >
         <div className="space-y-6">
-          {/* Balance Card */}
           <div className="rounded-2xl p-6 hero-mesh text-white relative overflow-hidden shadow-elevated">
             <div className="absolute inset-0 subtle-grid opacity-40" />
             <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -750,45 +1276,24 @@ export function ModalSystem({
                 </p>
                 <div className="flex items-baseline gap-2 mt-1.5">
                   <h2 className="font-display font-extrabold text-4xl sm:text-5xl tabular-nums">
-                    {Math.floor(userData.balance).toLocaleString()}
+                    {Math.floor(userData.balance || 0).toLocaleString()}
                   </h2>
                   <span className="text-sm font-semibold text-indigo-200">EMD</span>
                 </div>
                 <p className="text-xs text-indigo-100/80 mt-2 inline-flex items-center gap-1.5 bg-white/10 px-3 py-1 rounded-full tabular-nums">
-                  <Landmark size={13} /> Worth ₹{(userData.balance * 0.02).toFixed(2)} INR
+                  <Landmark size={13} /> Worth ₹{((userData.balance || 0) * 0.02).toFixed(2)} INR
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setModals((p) => ({ ...p, wallet: false, withdraw: true }))}
-                className="px-5 py-3 rounded-xl bg-white text-slate-900 hover:bg-indigo-50 text-xs font-bold flex items-center justify-center gap-1.5 shadow-lg transition-all active:scale-95 shrink-0"
+                className="px-5 py-3 rounded-xl bg-white text-slate-900 hover:bg-indigo-50 text-xs font-bold flex items-center justify-center gap-1.5 shadow-lg shrink-0"
               >
                 <ArrowUpRight size={15} /> Withdraw
               </button>
             </div>
           </div>
 
-          {/* Premium Banner */}
-          <div className="rounded-2xl p-4 bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-transparent border border-amber-200/70 dark:border-amber-500/25 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shrink-0">
-                <Crown size={20} />
-              </div>
-              <div className="min-w-0">
-                <p className="font-display font-bold text-sm text-slate-900 dark:text-white">Studcrack Premium</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Ad-free workspace & priority PDFs</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => notify('Studcrack Premium membership is launching soon!', 'info')}
-              className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold shrink-0 transition-colors"
-            >
-              Coming Soon
-            </button>
-          </div>
-
-          {/* Top-up Packs */}
           <div className="space-y-3">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Top-Up via UPI</h4>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -797,36 +1302,22 @@ export function ModalSystem({
                   key={pack.emd}
                   type="button"
                   onClick={() => triggerTopupPayment(pack)}
-                  className={`relative p-4 rounded-2xl border text-left transition-all active:scale-95 ${
+                  className={`p-4 rounded-2xl border text-left transition-all active:scale-95 ${
                     pack.featured
                       ? 'bg-indigo-50/70 dark:bg-indigo-500/10 border-indigo-300 dark:border-indigo-500/50 shadow-sm'
                       : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
                   }`}
                 >
-                  {pack.tag && (
-                    <span
-                      className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-md mb-2 ${
-                        pack.featured
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {pack.tag}
-                    </span>
-                  )}
                   <p className="font-display font-extrabold text-lg text-slate-900 dark:text-white tabular-nums">
                     +{pack.emd.toLocaleString()}
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">{pack.title}</p>
-                  <p className="mt-2 text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                    ₹{pack.inr}
-                  </p>
+                  <p className="mt-2 text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">₹{pack.inr}</p>
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Transaction Ledger */}
           <div className="space-y-3">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Transaction Ledger</h4>
             {userData.transactions && userData.transactions.length > 0 ? (
@@ -842,25 +1333,13 @@ export function ModalSystem({
                         <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
                           {isCredit ? 'UPI Top-Up' : `Withdrawal · ${tx.upi}`}
                         </p>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
-                          {new Date(tx.timestamp).toLocaleString()}
-                        </p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">{new Date(tx.timestamp).toLocaleString()}</p>
                       </div>
                       <div className="text-right shrink-0">
-                        <p
-                          className={`text-xs sm:text-sm font-bold tabular-nums ${
-                            isCredit ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
-                          }`}
-                        >
+                        <p className={`text-xs sm:text-sm font-bold tabular-nums ${isCredit ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}`}>
                           {isCredit ? '+' : '-'}{tx.amount.toLocaleString()} EMD
                         </p>
-                        <span
-                          className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md mt-0.5 ${
-                            tx.status === 'Completed'
-                              ? 'bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                          }`}
-                        >
+                        <span className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md mt-0.5 ${tx.status === 'Completed' ? 'bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300'}`}>
                           {tx.status}
                         </span>
                       </div>
@@ -870,14 +1349,14 @@ export function ModalSystem({
               </div>
             ) : (
               <p className="text-xs text-slate-400 text-center py-6 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
-                No transactions recorded yet.
+                No transactions yet.
               </p>
             )}
           </div>
         </div>
       </Modal>
 
-      {/* WITHDRAW MODAL */}
+      {/* WITHDRAW */}
       <Modal
         open={modals.withdraw}
         onClose={close}
@@ -886,45 +1365,30 @@ export function ModalSystem({
         maxWidth="max-w-md"
       >
         <form onSubmit={handleWithdrawSubmit} className="space-y-4">
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">UPI ID</label>
-            <input
-              name="upi"
-              required
-              placeholder="yourname@okaxis"
-              className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm font-medium text-slate-900 dark:text-white"
-            />
+          <input
+            name="upi"
+            required
+            placeholder="yourname@okaxis"
+            className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm font-medium text-slate-900 dark:text-white"
+          />
+          <input
+            name="amount"
+            type="number"
+            min="500"
+            required
+            value={withdrawAmount}
+            onChange={(e) => setWithdrawAmount(e.target.value)}
+            placeholder="500"
+            className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 font-display font-bold text-2xl text-emerald-600 dark:text-emerald-400 tabular-nums"
+          />
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>Available: {Math.floor(userData.balance || 0).toLocaleString()} EMD</span>
+            {Number(withdrawAmount) > 0 && (
+              <span className="font-semibold text-emerald-600 tabular-nums">≈ ₹{(Number(withdrawAmount) * 0.02).toFixed(2)} INR</span>
+            )}
           </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Emeralds to Redeem
-            </label>
-            <input
-              name="amount"
-              type="number"
-              min="500"
-              required
-              value={withdrawAmount}
-              onChange={(e) => setWithdrawAmount(e.target.value)}
-              placeholder="500"
-              className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 font-display font-bold text-2xl text-emerald-600 dark:text-emerald-400 tabular-nums"
-            />
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-1">
-              <span>Available: {Math.floor(userData.balance).toLocaleString()} EMD</span>
-              {Number(withdrawAmount) > 0 && (
-                <span className="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                  ≈ ₹{(Number(withdrawAmount) * 0.02).toFixed(2)} INR
-                </span>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            className="w-full py-3.5 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition-all active:scale-[0.98]"
-          >
-            Confirm Withdrawal
+          <button type="submit" className="w-full py-3.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-sm font-semibold">
+            Submit Request
           </button>
         </form>
       </Modal>
@@ -934,27 +1398,22 @@ export function ModalSystem({
         open={modals.spin}
         onClose={close}
         title="Lucky Wheel"
-        subtitle="Spin to win bonus Emeralds instantly"
+        subtitle="Spin to win bonus Emeralds"
         maxWidth="max-w-md"
       >
         <div className="space-y-6 py-2 text-center">
           <SpinWheel rotation={spinRotation} isSpinning={isSpinning} />
-          <div className="space-y-1">
-            <p className="font-display font-bold text-lg text-slate-900 dark:text-white">
-              {isSpinning ? 'Spinning for your prize…' : 'Ready to try your luck?'}
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Current balance: <span className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{Math.floor(userData.balance).toLocaleString()} EMD</span>
-            </p>
-          </div>
+          <p className="font-display font-bold text-lg text-slate-900 dark:text-white">
+            {isSpinning ? 'Spinning…' : 'Try your luck!'}
+          </p>
           <button
             type="button"
             onClick={onSpin}
             disabled={isSpinning}
-            className={`w-full py-3.5 rounded-xl text-sm font-bold shadow-glow-brand transition-all active:scale-[0.98] ${
+            className={`w-full py-3.5 rounded-xl text-sm font-bold shadow-glow-brand ${
               isSpinning
                 ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed shadow-none'
-                : 'bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white'
+                : 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white'
             }`}
           >
             {isSpinning ? 'Good luck…' : 'Spin for Free'}
@@ -962,65 +1421,39 @@ export function ModalSystem({
         </div>
       </Modal>
 
-      {/* FORMULA NOTEBOOK */}
+      {/* NOTEBOOK */}
       <Modal
         open={modals.notebook}
         onClose={close}
         title="Formula Notebook"
-        subtitle={`${userData.notebook?.length || 0} saved cheat formulas`}
+        subtitle={`${userData.notebook?.length || 0} saved formulas`}
         maxWidth="max-w-2xl"
       >
         <div className="space-y-6">
-          <form
-            onSubmit={handleAddFormula}
-            className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 space-y-3"
-          >
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Add New Formula
-            </h4>
+          <form onSubmit={handleAddFormula} className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <input
-                name="title"
-                required
-                placeholder="Name (e.g. Euler's Identity)"
-                className="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm text-slate-900 dark:text-white"
-              />
-              <select
-                name="category"
-                className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm font-medium text-slate-900 dark:text-white"
-              >
+              <input name="title" required placeholder="Formula name" className="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none" />
+              <select name="category" className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none">
                 <option value="Mathematics">Mathematics</option>
                 <option value="Physics">Physics</option>
                 <option value="Chemistry">Chemistry</option>
                 <option value="Computer Science">Computer Science</option>
               </select>
             </div>
-            <textarea
-              name="content"
-              required
-              rows={2}
-              placeholder="e^(iπ) + 1 = 0"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 font-mono text-sm text-indigo-600 dark:text-indigo-300"
-            />
-            <button
-              type="submit"
-              className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-            >
+            <textarea name="content" required rows={2} placeholder="Write formula or definition…" className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-sm text-indigo-600 dark:text-indigo-300 outline-none" />
+            <button type="submit" className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1.5">
               <Plus size={14} /> Save Formula
             </button>
           </form>
 
-          {/* Subject Filter */}
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
             {['All', 'Mathematics', 'Physics', 'Chemistry', 'Computer Science'].map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setNotebookFilter(cat)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-                  notebookFilter === cat
-                    ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                  notebookFilter === cat ? 'bg-slate-900 dark:bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                 }`}
               >
                 {cat}
@@ -1031,121 +1464,69 @@ export function ModalSystem({
           {filteredNotebook.length > 0 ? (
             <div className="space-y-3">
               {filteredNotebook.map((f) => (
-                <div
-                  key={f.id}
-                  className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="px-2.5 py-0.5 rounded-md bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 text-[11px] font-semibold">
-                      {f.category}
-                    </span>
+                <div key={f.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="px-2.5 py-0.5 rounded-md bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 text-[11px] font-semibold">{f.category}</span>
                     <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onCopy(f.content)}
-                        aria-label="Copy formula"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        <Copy size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteFormula(f.id)}
-                        aria-label="Delete formula"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      <button type="button" onClick={() => onCopy(f.content)} className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600"><Copy size={14} /></button>
+                      <button type="button" onClick={() => handleDeleteFormula(f.id)} className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500"><Trash2 size={14} /></button>
                     </div>
                   </div>
                   <h4 className="font-display font-bold text-sm text-slate-900 dark:text-white">{f.title}</h4>
-                  <pre className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-100 dark:border-slate-800 font-mono text-xs sm:text-sm text-indigo-700 dark:text-indigo-300 overflow-x-auto whitespace-pre-wrap">
-                    {f.content}
-                  </pre>
+                  <pre className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 font-mono text-xs sm:text-sm text-indigo-700 dark:text-indigo-300 whitespace-pre-wrap">{f.content}</pre>
                 </div>
               ))}
             </div>
           ) : (
-            <EmptyState
-              icon={BookOpen}
-              title="No formulas saved yet"
-              description="Keep your most important equations and quick definitions right here for instant revision."
-            />
+            <EmptyState icon={BookOpen} title="Notebook is empty" description="Add your real exam formulas and quick definitions above." />
           )}
         </div>
       </Modal>
 
-      {/* STUDY PLANNER */}
+      {/* PLANNER */}
       <Modal
         open={modals.planner}
         onClose={close}
         title="Study Planner"
-        subtitle="Stay consistent with daily targets"
+        subtitle="Track real daily study targets"
         maxWidth="max-w-2xl"
       >
         <div className="space-y-6">
-          {/* Progress Banner */}
           <div className="rounded-2xl p-5 bg-gradient-to-br from-violet-600 to-indigo-600 text-white flex items-center justify-between gap-4">
             <div>
               <p className="text-xs font-medium text-indigo-100">Overall Completion</p>
-              <h3 className="font-display font-extrabold text-2xl sm:text-3xl mt-0.5 tabular-nums">
-                {plannerPct}% Complete
-              </h3>
-              <p className="text-xs text-indigo-100/80 mt-1">
-                {plannerDone} of {plannerItems.length} targets completed
-              </p>
+              <h3 className="font-display font-extrabold text-2xl sm:text-3xl mt-0.5 tabular-nums">{plannerPct}% Complete</h3>
+              <p className="text-xs text-indigo-100/80 mt-1">{plannerDone} of {plannerItems.length} targets completed</p>
             </div>
             <ProgressRing progress={plannerPct} size={68} stroke={6.5}>
               <span className="text-sm font-bold tabular-nums">{plannerPct}%</span>
             </ProgressRing>
           </div>
 
-          <form
-            onSubmit={handleAddTask}
-            className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 space-y-3"
-          >
-            <input
-              name="title"
-              required
-              placeholder="Target (e.g. Complete Organic Chemistry PYQs)"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm text-slate-900 dark:text-white"
-            />
+          <form onSubmit={handleAddTask} className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 space-y-3">
+            <input name="title" required placeholder="Add a real study target…" className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none" />
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <select
-                name="category"
-                className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm text-slate-900 dark:text-white"
-              >
+              <select name="category" className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none">
                 <option value="Syllabus">Syllabus</option>
                 <option value="Revision">Revision</option>
                 <option value="Mock Test">Mock Test</option>
-                <option value="Homework">Homework</option>
+                <option value="PYQ Practice">PYQ Practice</option>
               </select>
-              <input
-                type="date"
-                name="targetDate"
-                required
-                className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm text-slate-900 dark:text-white"
-              />
-              <button
-                type="submit"
-                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
-              >
+              <input type="date" name="targetDate" required className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none" />
+              <button type="submit" className="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5">
                 <Plus size={14} /> Add Target
               </button>
             </div>
           </form>
 
-          {/* Filter Tabs */}
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
             {['All', 'Todo', 'In Progress', 'Completed'].map((st) => (
               <button
                 key={st}
                 type="button"
                 onClick={() => setPlannerFilter(st)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-                  plannerFilter === st
-                    ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                  plannerFilter === st ? 'bg-slate-900 dark:bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                 }`}
               >
                 {st}
@@ -1156,73 +1537,35 @@ export function ModalSystem({
           {filteredPlanner.length > 0 ? (
             <div className="space-y-2.5">
               {filteredPlanner.map((t) => (
-                <div
-                  key={t.id}
-                  className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3"
-                >
+                <div key={t.id} className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
                     <button
                       type="button"
                       onClick={() => toggleTaskStatus(t.id)}
-                      title="Click to cycle status"
-                      className={`mt-0.5 w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition-all ${
+                      className={`mt-0.5 w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${
                         t.status === 'Completed'
                           ? 'bg-emerald-500 border-emerald-500 text-white'
                           : t.status === 'In Progress'
-                          ? 'bg-amber-100 dark:bg-amber-500/20 border-amber-400 text-amber-600 dark:text-amber-300'
+                          ? 'bg-amber-100 dark:bg-amber-500/20 border-amber-400 text-amber-600'
                           : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-400'
                       }`}
                     >
                       {t.status === 'Completed' ? <Check size={14} strokeWidth={3} /> : <Clock size={13} />}
                     </button>
                     <div className="min-w-0">
-                      <p
-                        className={`text-sm font-semibold leading-snug ${
-                          t.status === 'Completed'
-                            ? 'line-through text-slate-400'
-                            : 'text-slate-900 dark:text-white'
-                        }`}
-                      >
-                        {t.title}
-                      </p>
-                      <div className="flex items-center gap-2 mt-1 flex-wrap">
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-semibold">
-                          {t.category}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
-                            t.status === 'Completed'
-                              ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : t.status === 'In Progress'
-                              ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-                          }`}
-                        >
-                          {t.status}
-                        </span>
-                        {t.targetDate && (
-                          <span className="text-[11px] text-slate-400">Due {t.targetDate}</span>
-                        )}
+                      <p className={`text-sm font-semibold ${t.status === 'Completed' ? 'line-through text-slate-400' : 'text-slate-900 dark:text-white'}`}>{t.title}</p>
+                      <div className="flex items-center gap-2 mt-1 flex-wrap text-[10px]">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">{t.category}</span>
+                        <span className="text-slate-400">Due {t.targetDate}</span>
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteTask(t.id)}
-                    aria-label="Delete target"
-                    className="p-2 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 shrink-0"
-                  >
-                    <Trash2 size={15} />
-                  </button>
+                  <button type="button" onClick={() => handleDeleteTask(t.id)} className="p-2 text-slate-400 hover:text-rose-500 shrink-0"><Trash2 size={15} /></button>
                 </div>
               ))}
             </div>
           ) : (
-            <EmptyState
-              icon={Clock}
-              title="No targets here yet"
-              description="Add a daily target above and tap the status icon to move it from Todo → In Progress → Completed."
-            />
+            <EmptyState icon={Clock} title="No study targets yet" description="Add your first real target above." />
           )}
         </div>
       </Modal>
@@ -1231,16 +1574,16 @@ export function ModalSystem({
       <Modal
         open={modals.library}
         onClose={close}
-        title="Offline Library"
-        subtitle={`${savedNotes.length} saved materials cached locally`}
+        title="Saved Library"
+        subtitle={`${savedNotes.length} bookmarked materials`}
         maxWidth="max-w-2xl"
       >
         {savedNotes.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {savedNotes.map((note) => (
-              <NoteCard
-                key={note.id}
-                note={note}
+            {savedNotes.map((item) => (
+              <MaterialCard
+                key={item.id}
+                item={item}
                 onView={(n) => {
                   close();
                   handleSelectNote(n);
@@ -1248,15 +1591,12 @@ export function ModalSystem({
                 userData={userData}
                 onToggleSave={toggleSaveOffline}
                 onToggleLike={toggleLikeNote}
+                onDelete={handleDeleteNote}
               />
             ))}
           </div>
         ) : (
-          <EmptyState
-            icon={DownloadCloud}
-            title="Your offline library is empty"
-            description="Tap the bookmark icon on any note card to save it here for quick offline reading."
-          />
+          <EmptyState icon={DownloadCloud} title="No saved materials yet" description="Bookmark any note, lecture, or PYQ to keep it here." />
         )}
       </Modal>
 
@@ -1265,7 +1605,6 @@ export function ModalSystem({
         open={modals.notifications}
         onClose={close}
         title="Notifications"
-        subtitle="Streaks, rewards & payment alerts"
         maxWidth="max-w-lg"
         headerRight={
           (userData.notifications || []).some((n) => !n.read) && (
@@ -1277,7 +1616,7 @@ export function ModalSystem({
                 });
                 notify('All notifications marked read');
               }}
-              className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-1"
             >
               <CheckCheck size={14} /> Mark all
             </button>
@@ -1297,7 +1636,7 @@ export function ModalSystem({
                     ),
                   });
                 }}
-                className={`p-4 rounded-2xl border transition-all cursor-pointer relative ${
+                className={`p-4 rounded-2xl border cursor-pointer ${
                   n.read
                     ? 'bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800 opacity-75'
                     : 'bg-indigo-50/70 dark:bg-indigo-500/10 border-indigo-200/80 dark:border-indigo-500/30'
@@ -1305,23 +1644,17 @@ export function ModalSystem({
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      {!n.read && <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />}
-                      <h4 className="font-semibold text-sm text-slate-900 dark:text-white">{n.title}</h4>
-                    </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">{n.content}</p>
+                    <h4 className="font-semibold text-sm text-slate-900 dark:text-white">{n.title}</h4>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">{n.content}</p>
                     <p className="text-[11px] text-slate-400 mt-2">{formatRelativeTime(n.timestamp)}</p>
                   </div>
                   <button
                     type="button"
-                    aria-label="Delete notification"
                     onClick={(e) => {
                       e.stopPropagation();
-                      updateProfile({
-                        notifications: userData.notifications.filter((x) => x.id !== n.id),
-                      });
+                      updateProfile({ notifications: userData.notifications.filter((x) => x.id !== n.id) });
                     }}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 shrink-0"
+                    className="p-1.5 text-slate-400 hover:text-rose-500 shrink-0"
                   >
                     <Trash2 size={14} />
                   </button>
@@ -1330,357 +1663,140 @@ export function ModalSystem({
             ))}
           </div>
         ) : (
-          <EmptyState icon={Bell} title="All caught up!" description="You have no new notifications right now." />
+          <EmptyState icon={Bell} title="All caught up!" description="No new alerts." />
         )}
       </Modal>
 
       {/* SETTINGS */}
-      <Modal
-        open={modals.settings}
-        onClose={close}
-        title="Settings"
-        subtitle="Preferences & account controls"
-        maxWidth="max-w-lg"
-      >
-        <div className="space-y-6">
-          <div className="space-y-2">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400 px-1">Appearance & Alerts</h4>
-            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
-              <div className="p-4 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-500 flex items-center justify-center">
-                    {isDark ? <Moon size={18} /> : <Sun size={18} />}
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900 dark:text-white">Dark Mode</p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Easier on the eyes at night</p>
-                  </div>
+      <Modal open={modals.settings} onClose={close} title="Settings" maxWidth="max-w-lg">
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+            <div className="p-4 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-500 flex items-center justify-center">
+                  {isDark ? <Moon size={18} /> : <Sun size={18} />}
                 </div>
-                <button type="button" onClick={onToggleTheme} className="text-indigo-600 dark:text-indigo-400">
-                  {isDark ? <ToggleRight size={34} /> : <ToggleLeft size={34} className="text-slate-300" />}
-                </button>
+                <span className="text-sm font-semibold text-slate-900 dark:text-white">Dark Mode</span>
               </div>
-
-              <div className="p-4 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-500 flex items-center justify-center">
-                    <Bell size={18} />
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900 dark:text-white">Push Alerts</p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Streak & quiz reward reminders</p>
-                  </div>
-                </div>
-                <button type="button" onClick={() => setPushEnabled(!pushEnabled)}>
-                  {pushEnabled ? (
-                    <ToggleRight size={34} className="text-indigo-600 dark:text-indigo-400" />
-                  ) : (
-                    <ToggleLeft size={34} className="text-slate-300" />
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400 px-1">Account & Community</h4>
-            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setModals((p) => ({ ...p, settings: false, editProfile: true }))}
-                className="w-full p-4 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-500 flex items-center justify-center">
-                    <UserCircle size={18} />
-                  </div>
-                  <span className="text-sm font-semibold text-slate-900 dark:text-white">Customize Profile</span>
-                </div>
-                <ChevronRight size={16} className="text-slate-300" />
+              <button type="button" onClick={onToggleTheme}>
+                {isDark ? <ToggleRight size={34} className="text-indigo-500" /> : <ToggleLeft size={34} className="text-slate-300" />}
               </button>
-              {[
-                { label: 'Request a Feature', icon: Lightbulb, color: 'text-amber-500 bg-amber-50 dark:bg-amber-500/15' },
-                { label: 'Request Study Material', icon: FileQuestion, color: 'text-orange-500 bg-orange-50 dark:bg-orange-500/15' },
-                { label: 'Become a Campus Rep', icon: UserPlus, color: 'text-sky-500 bg-sky-50 dark:bg-sky-500/15' },
-                { label: 'Contact Support', icon: Headphones, color: 'text-emerald-500 bg-emerald-50 dark:bg-emerald-500/15' },
-              ].map((item) => (
-                <button
-                  key={item.label}
-                  type="button"
-                  onClick={() => notify(`${item.label} request submitted!`)}
-                  className="w-full p-4 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className={`w-9 h-9 rounded-xl ${item.color} flex items-center justify-center`}>
-                      <item.icon size={18} />
-                    </div>
-                    <span className="text-sm font-semibold text-slate-900 dark:text-white">{item.label}</span>
-                  </div>
-                  <ChevronRight size={16} className="text-slate-300" />
-                </button>
-              ))}
             </div>
+            <div className="p-4 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-500 flex items-center justify-center">
+                  <Bell size={18} />
+                </div>
+                <span className="text-sm font-semibold text-slate-900 dark:text-white">Push Alerts</span>
+              </div>
+              <button type="button" onClick={() => setPushEnabled(!pushEnabled)}>
+                {pushEnabled ? <ToggleRight size={34} className="text-indigo-500" /> : <ToggleLeft size={34} className="text-slate-300" />}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setModals((p) => ({ ...p, settings: false, cloudSetup: true }))}
+              className="w-full p-4 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/50"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-500 flex items-center justify-center">
+                  <Cloud size={18} />
+                </div>
+                <div className="text-left">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white">Cloud Sync (Firebase)</p>
+                  <p className="text-[11px] text-slate-500">{isFirebaseFallback ? 'Local mode — tap to connect' : 'Live cloud connected'}</p>
+                </div>
+              </div>
+              <ChevronRight size={16} className="text-slate-300" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setModals((p) => ({ ...p, settings: false, editProfile: true }))}
+              className="w-full p-4 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/50"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-500 flex items-center justify-center">
+                  <UserCircle size={18} />
+                </div>
+                <span className="text-sm font-semibold text-slate-900 dark:text-white">Edit Profile</span>
+              </div>
+              <ChevronRight size={16} className="text-slate-300" />
+            </button>
           </div>
 
           <button
             type="button"
             onClick={onResetDemo}
-            className="w-full py-3 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+            className="w-full py-3 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 text-xs font-semibold flex items-center justify-center gap-2"
           >
-            <RefreshCw size={14} /> Reset Local Cache & Reload
+            <RefreshCw size={14} /> Reset Local Profile & Storage
           </button>
         </div>
       </Modal>
 
       {/* REFERRAL */}
-      <Modal
-        open={modals.referral}
-        onClose={close}
-        title="Refer & Earn"
-        subtitle="Share your code to earn +25 EMD each"
-        maxWidth="max-w-md"
-      >
+      <Modal open={modals.referral} onClose={close} title="Refer & Earn" subtitle="+25 EMD for both real users" maxWidth="max-w-md">
         <div className="space-y-5 text-center">
-          <div className="w-14 h-14 rounded-2xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto">
-            <Users size={28} />
+          <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-dashed border-indigo-300 flex items-center justify-between gap-2">
+            <span className="font-display font-extrabold text-lg px-2 truncate">@{userData.username}</span>
+            <button type="button" onClick={() => onCopy(userData.username)} className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold flex items-center gap-1.5">
+              <Copy size={13} /> Copy
+            </button>
           </div>
-          <div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Your Personal Invite Code</p>
-            <div className="mt-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-dashed border-indigo-300 dark:border-indigo-500/50 flex items-center justify-between gap-2">
-              <span className="font-display font-extrabold text-lg text-slate-900 dark:text-white px-2 truncate">
-                @{userData.username}
-              </span>
-              <button
-                type="button"
-                onClick={() => onCopy(userData.username)}
-                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
-              >
-                <Copy size={13} /> Copy
-              </button>
-            </div>
-          </div>
-
-          <hr className="border-slate-100 dark:border-slate-800" />
-
           <form onSubmit={handleRedeemReferral} className="space-y-2.5 text-left">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Have a friend's invite code?
-            </label>
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Redeem a classmate's handle</label>
             <div className="flex gap-2">
-              <input
-                name="refCode"
-                required
-                placeholder="e.g. rohan_cse"
-                className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm text-slate-900 dark:text-white"
-              />
-              <button
-                type="submit"
-                className="px-5 rounded-xl bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
-              >
-                Claim
-              </button>
+              <input name="refCode" required placeholder="username" className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm outline-none" />
+              <button type="submit" className="px-5 rounded-xl bg-slate-900 dark:bg-emerald-600 text-white text-xs font-semibold">Claim</button>
             </div>
             {userData.redeemedReferralCode && (
-              <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-                Redeemed: @{userData.redeemedReferralCode}
-              </p>
+              <p className="text-xs text-emerald-600 font-medium">Redeemed: @{userData.redeemedReferralCode}</p>
             )}
           </form>
         </div>
       </Modal>
 
-      {/* UPLOAD MATERIAL */}
-      <Modal
-        open={modals.upload}
-        onClose={close}
-        title="Publish Material"
-        subtitle="Share your notes with fellow aspirants"
-        maxWidth="max-w-lg"
-      >
-        <form onSubmit={handleUploadFormSubmit} className="space-y-4">
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Material Title</label>
-            <input
-              name="title"
-              required
-              placeholder="e.g. Thermodynamics Complete Revision Sheet"
-              className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm text-slate-900 dark:text-white"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Target Exam</label>
-              <select
-                name="exam"
-                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm font-medium text-slate-900 dark:text-white"
-              >
-                {EXAMS_LIST.map((e) => (
-                  <option key={e} value={e}>{e}</option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Access Type</label>
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setUploadIsPremium(false)}
-                  className={`py-2 rounded-lg text-xs font-semibold transition-all ${
-                    !uploadIsPremium ? 'bg-white dark:bg-slate-900 shadow-sm text-slate-900 dark:text-white' : 'text-slate-500'
-                  }`}
-                >
-                  Free
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUploadIsPremium(true)}
-                  className={`py-2 rounded-lg text-xs font-semibold transition-all ${
-                    uploadIsPremium ? 'bg-amber-500 text-white shadow-sm' : 'text-slate-500'
-                  }`}
-                >
-                  Premium
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {uploadIsPremium && (
-            <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200/70 dark:border-amber-500/20">
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">Price (INR)</label>
-                <input
-                  name="priceInr"
-                  type="number"
-                  min="10"
-                  defaultValue="29"
-                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 text-sm font-semibold outline-none"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">Price (EMD)</label>
-                <input
-                  name="priceEmd"
-                  type="number"
-                  min="100"
-                  defaultValue="1450"
-                  className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 text-sm font-semibold outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Short Summary</label>
-            <textarea
-              name="summary"
-              rows={2}
-              placeholder="Briefly describe what topics or PYQs are included…"
-              className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm text-slate-900 dark:text-white"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Cover Style</label>
-            <div className="grid grid-cols-4 gap-2">
-              {UPLOAD_COVER_PRESETS.map((url) => (
-                <button
-                  key={url}
-                  type="button"
-                  onClick={() => setUploadCover(url)}
-                  className={`aspect-[16/10] rounded-xl overflow-hidden border-2 transition-all ${
-                    uploadCover === url ? 'border-indigo-600 ring-2 ring-indigo-200 dark:ring-indigo-500/40' : 'border-transparent opacity-70 hover:opacity-100'
-                  }`}
-                >
-                  <img src={url} alt="Cover option" className="w-full h-full object-cover" />
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            className="w-full py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-sm font-semibold shadow-glow-brand flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
-          >
-            <FileText size={16} /> Publish Now
-          </button>
-        </form>
-      </Modal>
-
       {/* EDIT PROFILE */}
-      <Modal
-        open={modals.editProfile}
-        onClose={close}
-        title="Customize Profile"
-        subtitle="Update your name, avatar & cover theme"
-        maxWidth="max-w-lg"
-      >
-        <div className="space-y-6">
+      <Modal open={modals.editProfile} onClose={close} title="Edit Profile" maxWidth="max-w-lg">
+        <div className="space-y-5">
           <div className="flex flex-col items-center gap-3">
-            <div className="rounded-full p-1 bg-gradient-to-br from-indigo-500 to-cyan-400 shadow-lg">
-              <Avatar seed={userData.avatarSeed} size="xl" />
-            </div>
-            <button
-              type="button"
-              onClick={() => updateProfile({ avatarSeed: Math.random().toString(36).substring(2, 9) })}
-              className="px-4 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 text-xs font-semibold flex items-center gap-1.5"
-            >
+            <Avatar seed={userData.avatarSeed} size="xl" ring />
+            <button type="button" onClick={() => updateProfile({ avatarSeed: Math.random().toString(36).substring(2, 9) })} className="px-4 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center gap-1.5">
               <Sparkles size={14} /> Shuffle Avatar
             </button>
           </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Display Name</label>
-            <input
-              value={userData.displayName || ''}
-              onChange={(e) => updateProfile({ displayName: e.target.value })}
-              className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 text-sm font-medium text-slate-900 dark:text-white"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Cover Theme</label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {COVER_THEMES.map((g) => {
-                const selected = userData.profileColor === g.val;
-                return (
-                  <button
-                    key={g.val}
-                    type="button"
-                    onClick={() => updateProfile({ profileColor: g.val })}
-                    className={`h-20 rounded-2xl p-3 bg-gradient-to-br ${g.val} flex items-end justify-between border-2 transition-all ${
-                      selected ? 'border-slate-900 dark:border-white scale-[1.02] shadow-md' : 'border-transparent opacity-85 hover:opacity-100'
-                    }`}
-                  >
-                    <span className="text-[11px] font-semibold text-white bg-black/25 backdrop-blur-sm px-2 py-0.5 rounded-md">
-                      {g.name}
-                    </span>
-                    {selected && <CheckCircle2 size={16} className="text-white" />}
-                  </button>
-                );
-              })}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-500">Display Name</label>
+              <input value={userData.displayName || ''} onChange={(e) => updateProfile({ displayName: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm outline-none" />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-500">Username</label>
+              <input value={userData.username || ''} onChange={(e) => updateProfile({ username: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '') })} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm outline-none" />
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={close}
-            className="w-full py-3 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-sm font-semibold"
-          >
-            Done
-          </button>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            {COVER_THEMES.map((g) => (
+              <button
+                key={g.val}
+                type="button"
+                onClick={() => updateProfile({ profileColor: g.val })}
+                className={`h-16 rounded-2xl p-2.5 bg-gradient-to-br ${g.val} flex items-end justify-between border-2 ${
+                  userData.profileColor === g.val ? 'border-slate-900 dark:border-white' : 'border-transparent opacity-80'
+                }`}
+              >
+                <span className="text-[10px] font-semibold text-white bg-black/25 px-1.5 py-0.5 rounded">{g.name}</span>
+                {userData.profileColor === g.val && <CheckCircle2 size={14} className="text-white" />}
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={close} className="w-full py-3 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-sm font-semibold">Done</button>
         </div>
       </Modal>
 
-      {/* MANAGE COLLEGES */}
-      <Modal
-        open={modals.manageColleges}
-        onClose={close}
-        title="Select Campuses"
-        subtitle="Highlight your colleges or institutes"
-        maxWidth="max-w-md"
-      >
-        <div className="space-y-6">
+      {/* MANAGE COLLEGES & EXAMS */}
+      <Modal open={modals.manageColleges} onClose={close} title="Select Campuses" maxWidth="max-w-md">
+        <div className="space-y-5">
           <div className="flex flex-wrap gap-2">
             {COLLEGES_LIST.map((c) => {
               const active = userData.colleges?.includes(c);
@@ -1688,38 +1804,20 @@ export function ModalSystem({
                 <button
                   key={c}
                   type="button"
-                  onClick={() => {
-                    const updated = active
-                      ? userData.colleges.filter((i) => i !== c)
-                      : [...(userData.colleges || []), c];
-                    updateProfile({ colleges: updated });
-                  }}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-semibold border transition-all ${
-                    active
-                      ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}
+                  onClick={() => updateProfile({ colleges: active ? userData.colleges.filter((i) => i !== c) : [...(userData.colleges || []), c] })}
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold border ${active ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'}`}
                 >
                   {c}
                 </button>
               );
             })}
           </div>
-          <button type="button" onClick={close} className="w-full py-3 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-sm font-semibold">
-            Save Campuses
-          </button>
+          <button type="button" onClick={close} className="w-full py-3 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-sm font-semibold">Save</button>
         </div>
       </Modal>
 
-      {/* MANAGE EXAMS */}
-      <Modal
-        open={modals.manageExams}
-        onClose={close}
-        title="Target Exams"
-        subtitle="Personalize your study feed"
-        maxWidth="max-w-md"
-      >
-        <div className="space-y-6">
+      <Modal open={modals.manageExams} onClose={close} title="Target Exams" maxWidth="max-w-md">
+        <div className="space-y-5">
           <div className="flex flex-wrap gap-2">
             {EXAMS_LIST.map((e) => {
               const active = userData.exams?.includes(e);
@@ -1727,125 +1825,68 @@ export function ModalSystem({
                 <button
                   key={e}
                   type="button"
-                  onClick={() => {
-                    const updated = active
-                      ? userData.exams.filter((i) => i !== e)
-                      : [...(userData.exams || []), e];
-                    updateProfile({ exams: updated });
-                  }}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-semibold border transition-all ${
-                    active
-                      ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}
+                  onClick={() => updateProfile({ exams: active ? userData.exams.filter((i) => i !== e) : [...(userData.exams || []), e] })}
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold border ${active ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'}`}
                 >
                   {e}
                 </button>
               );
             })}
           </div>
-          <button type="button" onClick={close} className="w-full py-3 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-sm font-semibold">
-            Save Goals
-          </button>
+          <button type="button" onClick={close} className="w-full py-3 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-sm font-semibold">Save</button>
         </div>
       </Modal>
 
       {/* SUPPORT GROUP */}
-      <Modal
-        open={modals.supportGroup}
-        onClose={close}
-        title="WhatsApp Study Hub"
-        subtitle="Join peers preparing for top exams"
-        maxWidth="max-w-md"
-      >
-        <div className="space-y-5 text-center py-2">
-          <div className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-500 flex items-center justify-center mx-auto">
-            <MessageCircle size={32} />
-          </div>
-          <div>
-            <h3 className="font-display font-bold text-xl text-slate-900 dark:text-white">Official Community</h3>
-            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-              Discuss doubts, grab daily PYQs, and collaborate with WBJEE, GATE, JEE & NEET aspirants.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => window.open(WHATSAPP_COMMUNITY_LINK, '_blank', 'noopener,noreferrer')}
-            className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-glow-emerald transition-all"
-          >
-            <span>Join WhatsApp Group</span>
-            <ExternalLink size={15} />
+      <Modal open={modals.supportGroup} onClose={close} title="WhatsApp Study Hub" maxWidth="max-w-md">
+        <div className="space-y-4 text-center py-2">
+          <div className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-500 flex items-center justify-center mx-auto"><MessageCircle size={32} /></div>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Connect with fellow exam aspirants for discussions and PYQ updates.</p>
+          <button type="button" onClick={() => window.open(WHATSAPP_COMMUNITY_LINK, '_blank', 'noopener,noreferrer')} className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2">
+            Join WhatsApp Group <ExternalLink size={15} />
           </button>
         </div>
       </Modal>
 
-      {/* AD REWARD OVERLAY */}
+      {/* AD REWARD */}
       {modals.ad && (
         <div className="fixed inset-0 z-[2200] bg-slate-950/95 backdrop-blur-xl flex flex-col items-center justify-center p-8 text-center text-white anim-fade-in">
-          <div className="w-24 h-24 rounded-full border-4 border-white/15 flex items-center justify-center mb-6 relative">
+          <div className="w-24 h-24 rounded-full border-4 border-white/15 flex items-center justify-center mb-6">
             <span className="font-display font-extrabold text-3xl tabular-nums">{adTimer}s</span>
           </div>
           <h3 className="font-display font-bold text-2xl">Study-Break Reward</h3>
-          <p className="text-sm text-slate-400 mt-2 max-w-xs">
-            Hang tight! +25 EMD will be added to your wallet when the timer finishes.
-          </p>
+          <p className="text-sm text-slate-400 mt-2">+25 EMD will be credited when the timer completes.</p>
           <div className="mt-8 w-full max-w-xs h-1.5 rounded-full bg-white/10 overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-1000 linear"
-              style={{ width: `${((10 - adTimer) / 10) * 100}%` }}
-            />
+            <div className="h-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-1000 linear" style={{ width: `${((10 - adTimer) / 10) * 100}%` }} />
           </div>
         </div>
       )}
 
-      {/* QUIZ MODAL */}
+      {/* QUIZ PLAYER */}
       <Modal
         open={Boolean(activeQuiz)}
         onClose={resetQuizModal}
-        title={activeQuiz?.title || 'Quiz Challenge'}
-        subtitle={
-          activeQuiz && !quizFinished
-            ? `Question ${quizQuestionIndex + 1} of ${activeQuiz.questions.length} · +${activeQuiz.reward} EMD reward`
-            : 'Quiz Summary'
-        }
+        title={activeQuiz?.title || 'Quiz'}
+        subtitle={activeQuiz && !quizFinished ? `Question ${quizQuestionIndex + 1} of ${activeQuiz.questions.length} · +${activeQuiz.reward || 50} EMD` : 'Summary'}
         maxWidth="max-w-xl"
         footer={
           activeQuiz && (
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex justify-end gap-2">
               {!quizFinished ? (
                 <button
                   type="button"
                   onClick={handleQuizSubmit}
                   disabled={quizSelectedOption === null}
-                  className={`px-6 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all ${
-                    quizSelectedOption === null
-                      ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
-                      : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
-                  }`}
+                  className={`px-6 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${quizSelectedOption === null ? 'bg-slate-200 dark:bg-slate-800 text-slate-400' : 'bg-indigo-600 text-white'}`}
                 >
-                  <span>
-                    {quizQuestionIndex + 1 === activeQuiz.questions.length ? 'Finish Quiz' : 'Next Question'}
-                  </span>
-                  <Send size={13} />
+                  {quizQuestionIndex + 1 === activeQuiz.questions.length ? 'Finish Quiz' : 'Next'} <Send size={13} />
                 </button>
               ) : (
                 <>
                   {quizScore < activeQuiz.questions.length && (
-                    <button
-                      type="button"
-                      onClick={retakeQuiz}
-                      className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
-                    >
-                      Retake Quiz
-                    </button>
+                    <button type="button" onClick={retakeQuiz} className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">Retake</button>
                   )}
-                  <button
-                    type="button"
-                    onClick={resetQuizModal}
-                    className="px-6 py-2.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-semibold"
-                  >
-                    Done
-                  </button>
+                  <button type="button" onClick={resetQuizModal} className="px-6 py-2.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-semibold">Done</button>
                 </>
               )}
             </div>
@@ -1855,84 +1896,36 @@ export function ModalSystem({
         {activeQuiz && !quizFinished && (
           <div className="space-y-5">
             <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-              <div
-                className="h-full bg-indigo-600 transition-all duration-300"
-                style={{ width: `${(quizQuestionIndex / activeQuiz.questions.length) * 100}%` }}
-              />
+              <div className="h-full bg-indigo-600 transition-all" style={{ width: `${(quizQuestionIndex / activeQuiz.questions.length) * 100}%` }} />
             </div>
-
-            <h3 className="font-display font-bold text-lg sm:text-xl text-slate-900 dark:text-white leading-snug">
-              {activeQuiz.questions[quizQuestionIndex].question}
-            </h3>
-
+            <h3 className="font-display font-bold text-lg text-slate-900 dark:text-white">{activeQuiz.questions[quizQuestionIndex].question}</h3>
             <div className="space-y-2.5">
-              {activeQuiz.questions[quizQuestionIndex].options.map((opt, idx) => {
-                const selected = quizSelectedOption === idx;
-                const letter = ['A', 'B', 'C', 'D'][idx] || idx + 1;
-                return (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => setQuizSelectedOption(idx)}
-                    className={`w-full p-3.5 rounded-2xl border text-left flex items-center gap-3.5 transition-all ${
-                      selected
-                        ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-500 text-indigo-800 dark:text-indigo-200 shadow-sm'
-                        : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 hover:border-indigo-300 text-slate-700 dark:text-slate-200'
-                    }`}
-                  >
-                    <span
-                      className={`w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center shrink-0 ${
-                        selected
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
-                      }`}
-                    >
-                      {letter}
-                    </span>
-                    <span className="text-sm font-medium">{opt}</span>
-                  </button>
-                );
-              })}
+              {activeQuiz.questions[quizQuestionIndex].options.map((opt, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setQuizSelectedOption(idx)}
+                  className={`w-full p-3.5 rounded-2xl border text-left flex items-center gap-3 ${quizSelectedOption === idx ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-500 text-indigo-800 dark:text-indigo-200' : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700'}`}
+                >
+                  <span className={`w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center shrink-0 ${quizSelectedOption === idx ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-700'}`}>
+                    {['A', 'B', 'C', 'D'][idx]}
+                  </span>
+                  <span className="text-sm font-medium">{opt}</span>
+                </button>
+              ))}
             </div>
           </div>
         )}
-
         {activeQuiz && quizFinished && (
           <div className="text-center py-6 space-y-4">
-            <div
-              className={`w-20 h-20 rounded-3xl mx-auto flex items-center justify-center ${
-                quizScore === activeQuiz.questions.length
-                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-500'
-                  : 'bg-amber-50 dark:bg-amber-500/15 text-amber-500'
-              }`}
-            >
-              <Trophy size={40} />
-            </div>
-            <div>
-              <h3 className="font-display font-extrabold text-2xl text-slate-900 dark:text-white">
-                {quizScore === activeQuiz.questions.length ? 'Perfect Score!' : 'Good Effort!'}
-              </h3>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-                You answered <b className="text-slate-900 dark:text-white">{quizScore}</b> out of{' '}
-                <b className="text-slate-900 dark:text-white">{activeQuiz.questions.length}</b> correctly.
-              </p>
-            </div>
-            <div
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold ${
-                quizScore === activeQuiz.questions.length
-                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300'
-              }`}
-            >
-              {quizScore === activeQuiz.questions.length
-                ? `+${activeQuiz.reward} EMD Reward Unlocked!`
-                : 'Score 100% on a retake to claim the Emerald reward.'}
-            </div>
+            <div className="w-20 h-20 rounded-3xl mx-auto flex items-center justify-center bg-emerald-50 dark:bg-emerald-500/15 text-emerald-500"><Trophy size={40} /></div>
+            <h3 className="font-display font-extrabold text-2xl">{quizScore === activeQuiz.questions.length ? 'Perfect Score!' : 'Good Effort!'}</h3>
+            <p className="text-sm text-slate-500">Score: {quizScore} / {activeQuiz.questions.length}</p>
           </div>
         )}
       </Modal>
 
-      {/* PREMIUM PURCHASE MODAL */}
+      {/* PREMIUM PURCHASE */}
       <Modal
         open={Boolean(modals.purchaseContent && purchaseItem)}
         onClose={() => {
@@ -1940,131 +1933,44 @@ export function ModalSystem({
           setModals((p) => ({ ...p, purchaseContent: false }));
         }}
         title="Unlock Premium Material"
-        subtitle={purchaseItem?.provider || purchaseItem?.exam || 'Premium access'}
         maxWidth="max-w-md"
       >
         {purchaseItem && (
-          <div className="space-y-5 text-center">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center mx-auto shadow-lg">
-              <Crown size={30} />
+          <div className="space-y-4 text-center">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center mx-auto"><Crown size={28} /></div>
+            <h3 className="font-display font-bold text-lg">{purchaseItem.title}</h3>
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 space-y-2 text-sm">
+              <div className="flex justify-between"><span>UPI</span><span className="font-bold">₹{purchaseItem.priceInr}</span></div>
+              <div className="flex justify-between"><span>Emeralds</span><span className="font-bold text-amber-500">{purchaseItem.priceEmd} EMD</span></div>
             </div>
-            <h3 className="font-display font-bold text-lg text-slate-900 dark:text-white leading-snug">
-              {purchaseItem.title}
-            </h3>
-
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">UPI Instant Pay</span>
-                <span className="font-bold text-slate-900 dark:text-white tabular-nums">₹{purchaseItem.priceInr}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">Emerald Wallet</span>
-                <span className="font-bold text-amber-600 dark:text-amber-400 tabular-nums">
-                  {purchaseItem.priceEmd.toLocaleString()} EMD
-                </span>
-              </div>
-              <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700 flex justify-between text-xs">
-                <span className="text-slate-400">Your balance</span>
-                <span className="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                  {Math.floor(userData.balance).toLocaleString()} EMD
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-2.5">
-              <button
-                type="button"
-                onClick={() => triggerContentPayment(purchaseItem)}
-                className="w-full py-3.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold flex items-center justify-center gap-2 transition-all"
-              >
-                <QrCode size={15} /> Pay ₹{purchaseItem.priceInr} via UPI QR
-              </button>
-              <button
-                type="button"
-                onClick={() => handlePurchaseWithEmd(purchaseItem)}
-                className="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-2 transition-all"
-              >
-                <CreditCard size={15} /> Unlock with {purchaseItem.priceEmd.toLocaleString()} EMD
-              </button>
-            </div>
+            <button type="button" onClick={() => triggerContentPayment(purchaseItem)} className="w-full py-3 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold flex items-center justify-center gap-2"><QrCode size={15} /> Pay via UPI QR</button>
+            <button type="button" onClick={() => handlePurchaseWithEmd(purchaseItem)} className="w-full py-3 rounded-xl bg-indigo-600 text-white text-xs font-bold flex items-center justify-center gap-2"><CreditCard size={15} /> Unlock with EMD</button>
           </div>
         )}
       </Modal>
 
-      {/* DYNAMIC UPI QR MODAL */}
+      {/* UPI QR */}
       <Modal
         open={Boolean(modals.upiPayment && upiPaymentDetail)}
         onClose={() => setModals((p) => ({ ...p, upiPayment: false }))}
         title="UPI Checkout"
-        subtitle="Scan QR with any UPI app & confirm UTR"
         maxWidth="max-w-md"
       >
         {upiPaymentDetail && (
-          <div className="space-y-5 text-center">
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Amount Payable</p>
-              <p className="font-display font-extrabold text-4xl text-slate-900 dark:text-white tabular-nums mt-0.5">
-                ₹{upiPaymentDetail.amount}.00
-              </p>
-              <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 mt-1">
-                {upiPaymentDetail.type === 'topup'
-                  ? `Credits +${upiPaymentDetail.emdReward.toLocaleString()} EMD`
-                  : `Unlocks: ${upiPaymentDetail.item.title}`}
-              </p>
-            </div>
-
-            <div className="w-48 h-48 mx-auto p-3 rounded-2xl bg-white border border-slate-200 shadow-inner">
+          <div className="space-y-4 text-center">
+            <p className="font-display font-extrabold text-3xl">₹{upiPaymentDetail.amount}.00</p>
+            <div className="w-44 h-44 mx-auto p-2 rounded-2xl bg-white border">
               <img
-                src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(
-                  `upi://pay?pa=studcrack@upi&pn=Studcrack&am=${upiPaymentDetail.amount}.00&cu=INR&tn=${
-                    upiPaymentDetail.type === 'topup' ? 'EMD_Topup' : 'Unlock_Content'
-                  }`
-                )}`}
-                alt="UPI QR Code"
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(`upi://pay?pa=studcrack@upi&pn=Studcrack&am=${upiPaymentDetail.amount}.00&cu=INR`)}`}
+                alt="UPI QR"
                 className="w-full h-full object-contain"
               />
             </div>
-
-            <button
-              type="button"
-              onClick={() => onCopy('studcrack@upi')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-            >
-              studcrack@upi <Copy size={12} />
-            </button>
-
-            <form onSubmit={handleUpiVerificationSubmit} className="space-y-3 text-left pt-2 border-t border-slate-100 dark:border-slate-800">
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block">
-                12-Digit UTR / UPI Reference Number
-              </label>
-              <input
-                name="utr"
-                required
-                pattern="\d{12}"
-                title="UTR must be exactly 12 digits"
-                placeholder="e.g. 627192837482"
-                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 font-mono text-sm text-center tracking-widest text-slate-900 dark:text-white"
-              />
-              <button
-                type="submit"
-                disabled={isVerifyingUpi}
-                className={`w-full py-3.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 text-white transition-all ${
-                  isVerifyingUpi
-                    ? 'bg-slate-400 cursor-wait'
-                    : 'bg-indigo-600 hover:bg-indigo-700 shadow-glow-brand'
-                }`}
-              >
-                {isVerifyingUpi ? (
-                  <>
-                    <RotateCw size={14} className="animate-spin" />
-                    <span>Verifying Payment…</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck size={15} />
-                    <span>Verify & Confirm</span>
-                  </>
-                )}
+            <form onSubmit={handleUpiVerificationSubmit} className="space-y-3 text-left">
+              <input name="utr" required pattern="\d{12}" placeholder="12-digit UTR number" className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-sm text-center tracking-widest outline-none" />
+              <button type="submit" disabled={isVerifyingUpi} className="w-full py-3 rounded-xl bg-indigo-600 text-white text-xs font-bold flex items-center justify-center gap-2">
+                {isVerifyingUpi ? <RotateCw size={14} className="animate-spin" /> : <ShieldCheck size={15} />}
+                {isVerifyingUpi ? 'Confirming…' : 'Confirm Payment'}
               </button>
             </form>
           </div>

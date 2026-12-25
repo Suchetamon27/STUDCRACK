@@ -2,12 +2,11 @@ import React, { useMemo } from 'react';
 import {
   Sparkles, Share2, Edit3, Landmark, Plus, Target, BookOpen,
   DownloadCloud, Wallet, Users, Gift, MessageCircle, ChevronRight,
-  Flame, Gem, LayoutGrid, FileText, GraduationCap, Crown, Settings,
-  PlayCircle,
+  Flame, Gem, LayoutGrid, FileText, FileCheck2, Crown, Settings,
+  PlayCircle, Cloud,
 } from 'lucide-react';
 import { Avatar, EmptyState } from '../ui/Primitives';
-import { NoteCard, CourseCard } from '../cards/ContentCards';
-import { COURSES_DATA } from '../../data/seedData';
+import { MaterialCard } from '../cards/ContentCards';
 
 export function ProfileView({
   userData,
@@ -19,43 +18,43 @@ export function ProfileView({
   adTimer,
   onCopy,
   onSelectNote,
-  onSelectCourse,
+  onDeleteNote,
   onToggleSave,
   onToggleLike,
 }) {
-  const myNotes = useMemo(
+  const myMaterials = useMemo(
     () => notes.filter((n) => n.authorId === userData.uid),
     [notes, userData.uid]
   );
 
-  const unlockedNotes = useMemo(
-    () => notes.filter((n) => userData?.purchasedContent?.includes(n.id)),
-    [notes, userData?.purchasedContent]
-  );
-
-  const unlockedCourses = useMemo(
-    () => COURSES_DATA.filter((c) => userData?.purchasedContent?.includes(c.id)),
-    [userData?.purchasedContent]
-  );
+  const displayedContent = useMemo(() => {
+    if (filter === 'Notes') return myMaterials.filter((n) => (n.type || 'NOTE') === 'NOTE');
+    if (filter === 'Lectures') return myMaterials.filter((n) => n.type === 'LECTURE' || n.type === 'PLAYLIST');
+    if (filter === 'PYQs') return myMaterials.filter((n) => n.type === 'PYQ');
+    if (filter === 'Unlocked') return notes.filter((n) => userData?.purchasedContent?.includes(n.id));
+    return myMaterials;
+  }, [filter, myMaterials, notes, userData?.purchasedContent]);
 
   const filterTabs = [
     { id: 'All', label: 'All Uploads', icon: LayoutGrid },
     { id: 'Notes', label: 'Notes', icon: FileText },
-    { id: 'Courses', label: 'Courses', icon: GraduationCap },
+    { id: 'Lectures', label: 'Lectures', icon: PlayCircle },
+    { id: 'PYQs', label: 'PYQs', icon: FileCheck2 },
     { id: 'Unlocked', label: 'Unlocked', icon: Crown },
   ];
 
   const menuRows = [
-    { icon: Wallet, label: 'Emerald Wallet', sub: 'Deposit, ledger & UPI withdrawal', val: `${Math.floor(userData.balance).toLocaleString()} EMD`, color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-500/15 dark:text-emerald-300', onClick: () => onModal('wallet') },
+    { icon: Wallet, label: 'Emerald Wallet', sub: 'Balance, ledger & UPI withdrawal', val: `${Math.floor(userData.balance || 0).toLocaleString()} EMD`, color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-500/15 dark:text-emerald-300', onClick: () => onModal('wallet') },
+    { icon: Cloud, label: 'Cloud Sync (Firebase)', sub: 'Sync real users & files across devices', color: 'text-sky-600 bg-sky-50 dark:bg-sky-500/15 dark:text-sky-300', onClick: () => onModal('cloudSetup') },
     { icon: Users, label: 'Refer & Earn', sub: 'Invite friends for +25 EMD each', color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-500/15 dark:text-indigo-300', onClick: () => onModal('referral') },
-    { icon: Gift, label: 'Spin the Wheel', sub: 'Daily lucky Emerald rewards', color: 'text-amber-600 bg-amber-50 dark:bg-amber-500/15 dark:text-amber-300', onClick: () => onModal('spin') },
+    { icon: Gift, label: 'Spin the Wheel', sub: 'Bonus Emerald rewards', color: 'text-amber-600 bg-amber-50 dark:bg-amber-500/15 dark:text-amber-300', onClick: () => onModal('spin') },
     { icon: PlayCircle, label: 'Watch Ad Reward', sub: adTimer > 0 ? `Available in ${adTimer}s` : 'Earn +25 EMD in 10 seconds', color: 'text-rose-600 bg-rose-50 dark:bg-rose-500/15 dark:text-rose-300', onClick: onWatchAd },
     { icon: MessageCircle, label: 'Support Group', sub: 'Official WhatsApp aspirant hub', color: 'text-green-600 bg-green-50 dark:bg-green-500/15 dark:text-green-300', onClick: () => onModal('supportGroup') },
   ];
 
   return (
     <div className="space-y-8 anim-fade-up">
-      {/* Cover + Profile Header Card */}
+      {/* Cover + Profile Header */}
       <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-soft overflow-hidden">
         <div className={`relative h-40 sm:h-48 bg-gradient-to-br ${userData.profileColor || 'from-indigo-600 via-blue-600 to-cyan-500'}`}>
           <div className="absolute inset-0 subtle-grid opacity-50" />
@@ -65,7 +64,7 @@ export function ProfileView({
               onClick={() => onModal('editProfile')}
               className="px-3.5 py-2 rounded-xl bg-black/25 hover:bg-black/40 backdrop-blur-md border border-white/20 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
             >
-              <Sparkles size={13} /> Edit Look
+              <Sparkles size={13} /> Edit Profile
             </button>
             <button
               type="button"
@@ -98,7 +97,7 @@ export function ProfileView({
                 onClick={() => onModal('editProfile')}
                 className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
               >
-                <Edit3 size={14} /> Edit Profile
+                <Edit3 size={14} /> Edit
               </button>
               <button
                 type="button"
@@ -111,22 +110,22 @@ export function ProfileView({
             </div>
           </div>
 
-          {/* Stats Bar */}
+          {/* Live Stats Bar */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-6 border-t border-slate-100 dark:border-slate-800">
             <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Followers</p>
-              <p className="font-display font-extrabold text-xl text-slate-900 dark:text-white tabular-nums">{userData.followers}</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Uploads</p>
+              <p className="font-display font-extrabold text-xl text-slate-900 dark:text-white tabular-nums">{myMaterials.length}</p>
             </div>
             <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50">
               <p className="text-[11px] text-slate-500 dark:text-slate-400">Following</p>
-              <p className="font-display font-extrabold text-xl text-slate-900 dark:text-white tabular-nums">{userData.following}</p>
+              <p className="font-display font-extrabold text-xl text-slate-900 dark:text-white tabular-nums">{userData.followingUids?.length || 0}</p>
             </div>
             <div className="p-3 rounded-2xl bg-amber-50/80 dark:bg-amber-500/10">
               <p className="text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1">
                 <Flame size={12} /> Streak
               </p>
               <p className="font-display font-extrabold text-xl text-amber-600 dark:text-amber-400 tabular-nums">
-                {userData.streak || 1} days
+                {userData.streak || 1} {(userData.streak || 1) === 1 ? 'day' : 'days'}
               </p>
             </div>
             <div className="p-3 rounded-2xl bg-emerald-50/80 dark:bg-emerald-500/10">
@@ -134,7 +133,7 @@ export function ProfileView({
                 <Gem size={12} /> Balance
               </p>
               <p className="font-display font-extrabold text-xl text-emerald-600 dark:text-emerald-400 tabular-nums">
-                {Math.floor(userData.balance).toLocaleString()}
+                {Math.floor(userData.balance || 0).toLocaleString()}
               </p>
             </div>
           </div>
@@ -153,14 +152,18 @@ export function ProfileView({
                 </button>
               </div>
               <div className="flex flex-wrap gap-2">
-                {(userData.colleges || []).map((c) => (
-                  <span
-                    key={c}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold"
-                  >
-                    <Landmark size={13} className="text-indigo-500" /> {c}
-                  </span>
-                ))}
+                {(userData.colleges || []).length > 0 ? (
+                  userData.colleges.map((c) => (
+                    <span
+                      key={c}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold"
+                    >
+                      <Landmark size={13} className="text-indigo-500" /> {c}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-xs text-slate-400">No campus selected</span>
+                )}
               </div>
             </div>
 
@@ -176,23 +179,26 @@ export function ProfileView({
                 </button>
               </div>
               <div className="flex flex-wrap gap-2">
-                {(userData.exams || []).map((e) => (
-                  <span
-                    key={e}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold"
-                  >
-                    <Target size={13} /> {e}
-                  </span>
-                ))}
+                {(userData.exams || []).length > 0 ? (
+                  userData.exams.map((e) => (
+                    <span
+                      key={e}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold"
+                    >
+                      <Target size={13} /> {e}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-xs text-slate-400">No target exam selected</span>
+                )}
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Two Column Workspace & Account Menu */}
+      {/* Workspace & Rewards */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Engagement Tiles */}
         <section className="lg:col-span-5 space-y-3">
           <h3 className="font-display font-bold text-base text-slate-900 dark:text-white px-1">Engagement</h3>
           <button
@@ -206,7 +212,7 @@ export function ProfileView({
               </div>
               <div>
                 <p className="font-display font-bold text-sm">My Notebook</p>
-                <p className="text-xs text-white/80">{userData.notebook?.length || 0} private formulas saved</p>
+                <p className="text-xs text-white/80">{userData.notebook?.length || 0} saved formulas</p>
               </div>
             </div>
             <ChevronRight size={18} className="opacity-70" />
@@ -240,16 +246,15 @@ export function ProfileView({
               </div>
               <div>
                 <p className="font-display font-bold text-sm">Offline Library</p>
-                <p className="text-xs text-white/80">{userData.library?.length || 0} cached study sheets</p>
+                <p className="text-xs text-white/80">{userData.library?.length || 0} saved materials</p>
               </div>
             </div>
             <ChevronRight size={18} className="opacity-70" />
           </button>
         </section>
 
-        {/* Wallet & Community Menu */}
         <section className="lg:col-span-7 space-y-3">
-          <h3 className="font-display font-bold text-base text-slate-900 dark:text-white px-1">Rewards & Support</h3>
+          <h3 className="font-display font-bold text-base text-slate-900 dark:text-white px-1">Rewards, Cloud & Support</h3>
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-soft divide-y divide-slate-100 dark:divide-slate-800/80 overflow-hidden">
             {menuRows.map((item) => (
               <button
@@ -286,8 +291,8 @@ export function ProfileView({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="font-display font-bold text-lg text-slate-900 dark:text-white">Your Content</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {myNotes.length} uploaded · {unlockedNotes.length + unlockedCourses.length} unlocked
+            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              {myMaterials.length} real {myMaterials.length === 1 ? 'upload' : 'uploads'}
             </p>
           </div>
           <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-x-auto no-scrollbar">
@@ -296,7 +301,7 @@ export function ProfileView({
                 key={id}
                 type="button"
                 onClick={() => setFilter(id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all ${
+                className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all ${
                   filter === id
                     ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-sm'
                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -309,78 +314,37 @@ export function ProfileView({
           </div>
         </div>
 
-        {(filter === 'All' || filter === 'Notes') && (
-          myNotes.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {myNotes.map((n) => (
-                <NoteCard
-                  key={n.id}
-                  note={n}
-                  onView={onSelectNote}
-                  userData={userData}
-                  onToggleSave={onToggleSave}
-                  onToggleLike={onToggleLike}
-                />
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              icon={FileText}
-              title="No uploaded materials yet"
-              description="Share a formula sheet, mindmap, or study guide to build your reputation and help fellow students."
-              action={
+        {displayedContent.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {displayedContent.map((item) => (
+              <MaterialCard
+                key={item.id}
+                item={item}
+                onView={onSelectNote}
+                userData={userData}
+                onToggleSave={onToggleSave}
+                onToggleLike={onToggleLike}
+                onDelete={onDeleteNote}
+              />
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            icon={FileText}
+            title={filter === 'Unlocked' ? 'No unlocked materials yet' : 'No uploads here yet'}
+            description="Upload real study notes, PDFs, YouTube lectures, or PYQ papers to share them live and track views."
+            action={
+              filter !== 'Unlocked' && (
                 <button
                   type="button"
                   onClick={() => onModal('upload')}
                   className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
                 >
-                  <Plus size={14} /> Upload your first note
+                  <Plus size={14} /> Upload material
                 </button>
-              }
-            />
-          )
-        )}
-
-        {filter === 'Courses' && (
-          unlockedCourses.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {unlockedCourses.map((c) => (
-                <CourseCard key={c.id} course={c} onSelect={onSelectCourse} userData={userData} />
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              icon={GraduationCap}
-              title="No unlocked premium courses yet"
-              description="Explore Courses in the Feed to start learning free lessons or unlock premium deep-dives."
-            />
-          )
-        )}
-
-        {filter === 'Unlocked' && (
-          unlockedNotes.length > 0 || unlockedCourses.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {unlockedNotes.map((n) => (
-                <NoteCard
-                  key={n.id}
-                  note={n}
-                  onView={onSelectNote}
-                  userData={userData}
-                  onToggleSave={onToggleSave}
-                  onToggleLike={onToggleLike}
-                />
-              ))}
-              {unlockedCourses.map((c) => (
-                <CourseCard key={c.id} course={c} onSelect={onSelectCourse} userData={userData} />
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              icon={Crown}
-              title="Nothing unlocked yet"
-              description="Use your Emeralds or UPI to unlock premium notes and full-length courses."
-            />
-          )
+              )
+            }
+          />
         )}
       </section>
     </div>

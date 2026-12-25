@@ -1,18 +1,19 @@
 import React from 'react';
 import {
   BookOpen, Target, DownloadCloud, Wallet, Users, Gift,
-  PlayCircle, MessageCircle, ArrowRight, Flame, Gem, CheckCircle2,
+  PlayCircle, MessageCircle, ArrowRight, Flame, Gem, CheckCircle2, Plus, Trophy,
 } from 'lucide-react';
-import { ProgressRing } from '../ui/Primitives';
-import { QUIZZES_DATA } from '../../data/seedData';
+import { ProgressRing, EmptyState } from '../ui/Primitives';
 import { QuizCard } from '../cards/ContentCards';
 
 export function StudyHubView({
   userData,
+  quizzes,
   onOpenModal,
   onWatchAd,
   adTimer,
   onStartQuiz,
+  onDeleteQuiz,
 }) {
   const notebookCount = userData?.notebook?.length || 0;
   const planner = userData?.planner || [];
@@ -25,7 +26,7 @@ export function StudyHubView({
     {
       id: 'notebook',
       title: 'Formula Notebook',
-      description: 'Store cheat formulas, definitions, and theorems organized by subject.',
+      description: 'Store your real cheat formulas, definitions, and theorems by subject.',
       meta: `${notebookCount} saved`,
       icon: BookOpen,
       gradient: 'from-teal-500 to-emerald-600',
@@ -43,8 +44,8 @@ export function StudyHubView({
     {
       id: 'library',
       title: 'Offline Library',
-      description: 'Access your cached study materials anytime, even without connection.',
-      meta: `${libraryCount} cached`,
+      description: 'Access your bookmarked notes, lectures, and PYQs anytime.',
+      meta: `${libraryCount} saved`,
       icon: DownloadCloud,
       gradient: 'from-sky-500 to-blue-600',
       action: () => onOpenModal('library'),
@@ -52,7 +53,7 @@ export function StudyHubView({
     {
       id: 'wallet',
       title: 'Emerald Wallet',
-      description: 'Top up credits via UPI, review your transaction ledger, or redeem INR.',
+      description: 'Track earned Emeralds from real uploads, quizzes, streaks, or UPI.',
       meta: `${balance.toLocaleString()} EMD`,
       icon: Wallet,
       gradient: 'from-slate-800 to-slate-950 dark:from-indigo-600 dark:to-blue-700',
@@ -63,7 +64,7 @@ export function StudyHubView({
   const rewards = [
     {
       title: 'Lucky Spin Wheel',
-      subtitle: 'Spin free to win up to 10 EMD instantly.',
+      subtitle: 'Spin to win up to 10 EMD bonus credits.',
       cta: 'Spin Now',
       icon: Gift,
       color: 'text-amber-600 bg-amber-50 dark:bg-amber-500/15 dark:text-amber-300',
@@ -79,7 +80,7 @@ export function StudyHubView({
     },
     {
       title: 'Refer & Earn',
-      subtitle: 'Both you and your friend earn 25 EMD on redeem.',
+      subtitle: 'Share your invite handle for +25 EMD each.',
       cta: 'Invite Friends',
       icon: Users,
       color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-500/15 dark:text-indigo-300',
@@ -87,7 +88,7 @@ export function StudyHubView({
     },
     {
       title: 'WhatsApp Study Hub',
-      subtitle: 'Connect with WBJEE, GATE, JEE & NEET aspirants.',
+      subtitle: 'Connect with real exam aspirants.',
       cta: 'Open Group',
       icon: MessageCircle,
       color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-500/15 dark:text-emerald-300',
@@ -97,7 +98,7 @@ export function StudyHubView({
 
   return (
     <div className="space-y-8 anim-fade-up">
-      {/* Summary Strip */}
+      {/* Live Summary Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-soft flex items-center justify-between">
           <div>
@@ -211,24 +212,48 @@ export function StudyHubView({
         </div>
       </section>
 
-      {/* Interactive Quizzes */}
+      {/* Community Quizzes */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="font-display font-bold text-lg text-slate-900 dark:text-white">Practice Quizzes</h3>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            {userData?.completedQuizzes?.length || 0} of {QUIZZES_DATA.length} passed
-          </span>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-display font-bold text-lg text-slate-900 dark:text-white">Community Quizzes</h3>
+          <button
+            type="button"
+            onClick={() => onOpenModal('createQuiz')}
+            className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Plus size={14} /> Create Quiz
+          </button>
         </div>
-        <div className="space-y-3">
-          {QUIZZES_DATA.map((q) => (
-            <QuizCard
-              key={q.id}
-              quiz={q}
-              completed={userData?.completedQuizzes?.includes(q.id)}
-              onStart={onStartQuiz}
-            />
-          ))}
-        </div>
+
+        {quizzes.length > 0 ? (
+          <div className="space-y-3">
+            {quizzes.map((q) => (
+              <QuizCard
+                key={q.id}
+                quiz={q}
+                completed={userData?.completedQuizzes?.includes(q.id)}
+                onStart={onStartQuiz}
+                isAuthor={q.authorId === userData?.uid}
+                onDelete={onDeleteQuiz}
+              />
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            icon={Trophy}
+            title="No quizzes created yet"
+            description="Create real MCQ practice quizzes from your exam syllabus and challenge your study group."
+            action={
+              <button
+                type="button"
+                onClick={() => onOpenModal('createQuiz')}
+                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Plus size={14} /> Create First Quiz
+              </button>
+            }
+          />
+        )}
       </section>
     </div>
   );
